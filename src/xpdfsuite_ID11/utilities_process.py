@@ -212,7 +212,7 @@ def prepare_bad_reference_correction(ref_file, entry_ref=None, mask_file=None, f
     -------
     None si l'entry est 'mean' (non géré), sinon un dict :
         'bad'           : set des indices (dans l'entry) de frames de ref mauvaises
-        'good_mean_img' : image moyenne des bonnes refs (None s'il n'y a pas de mauvaise ref)
+        'good_mean_img' : image moyenne des bonnes refs (None tant que get_good_mean_img n'a pas été appelée)
         'intensities'   : intensité moyenne de chaque frame de ref
         'ref_level'     : intensité moyenne d'une bonne ref
         'factor'        : seuil utilisé
@@ -229,40 +229,69 @@ def prepare_bad_reference_correction(ref_file, entry_ref=None, mask_file=None, f
         intensities = _frame_mean_intensities(dataset, mask)
         bad, ref_level = detect_bad_references(intensities, factor)
 
-        good_mean_img = None
-        if bad.any():
-            good_idx = np.flatnonzero(~bad)
-            acc = np.zeros(dataset.shape[1:], dtype=np.float64)
-            for i in good_idx:
-                acc += np.asarray(dataset[i], dtype=np.float64)
-            good_mean_img = acc / len(good_idx)
     finally:
         ref_data.close()
 
     return {'bad': set(np.flatnonzero(bad).tolist()),
-            'good_mean_img': good_mean_img,
+            'good_mean_img': None,   # calculée à la demande par get_good_mean_img
             'intensities': intensities,
             'ref_level': ref_level,
             'factor': factor,
             'entry': entry_name}
 
 
+def get_good_mean_img(correction, dataset):
+    """
+    Image moyenne des bonnes refs (calculée une seule fois, puis stockée dans `correction`).
+    `dataset` est le dataset de frames de la ref (ex. `ref_processor.data`).
+    """
+    if correction['good_mean_img'] is None:
+        good_idx = [i for i in range(dataset.shape[0]) if i not in correction['bad']]
+        acc = np.zeros(dataset.shape[1:], dtype=np.float64)
+        for i in good_idx:
+            acc += np.asarray(dataset[i], dtype=np.float64)
+        correction['good_mean_img'] = acc / len(good_idx)
+    return correction['good_mean_img']
+
+
+def get_ref_frame_group(frame_group, ref_frame_map, correction):
+    """
+    Indices de frames de ref associés à un groupe de frames sample.
+
+    Une ref absente (frame sample sans correspondance par position) vaut None si la
+    correction des refs est active (elle sera remplacée par la moyenne des bonnes refs) ;
+    sinon on garde le comportement historique (même indice de frame que le sample).
+    """
+    if correction is None:
+        return [ref_frame_map.get(f, f) for f in frame_group]
+    return [ref_frame_map.get(f) for f in frame_group]
+
+
+def ref_frame_arg(frame_group_ref):
+    """Argument `frame=` de XRDProcessor pour la ref (les None sont ignorés ; [0] par défaut :
+    l'image sera de toute façon remplacée par replace_bad_reference_frames)."""
+    valid = [f for f in frame_group_ref if f is not None] or [0]
+    return valid[0] if len(valid) == 1 else valid
+
+
 def replace_bad_reference_frames(ref_processor, frame_group_ref, correction):
     """
-    Remplace, dans `ref_processor.img`, les frames de ref mauvaises (bulle d'air) du groupe
-    `frame_group_ref` par l'image moyenne des bonnes refs. À appeler juste après la création
-    du `XRDProcessor` de la ref et avant `integrate()` / `extract_xpdf()`.
+    Remplace, dans `ref_processor.img`, les frames de ref mauvaises ou absentes (None) du
+    groupe `frame_group_ref` par l'image moyenne des bonnes refs. À appeler juste après la
+    création du `XRDProcessor` de la ref et avant `integrate()` / `extract_xpdf()`.
 
     Returns
     -------
-    list : indices de frames de ref remplacées (liste vide si aucune).
+    list : éléments de `frame_group_ref` remplacés (indices de refs mauvaises, ou None pour
+    une ref absente) ; liste vide si rien n'a été remplacé.
     """
-    if correction is None or not correction['bad']:
+    if correction is None:
         return []
-    replaced = [f for f in frame_group_ref if f in correction['bad']]
+    replaced = [f for f in frame_group_ref if f is None or f in correction['bad']]
     if not replaced:
         return []
-    imgs = [correction['good_mean_img'] if f in correction['bad']
+    good_mean_img = get_good_mean_img(correction, ref_processor.data)
+    imgs = [good_mean_img if (f is None or f in correction['bad'])
             else np.asarray(ref_processor.data[f], dtype=np.float64)
             for f in frame_group_ref]
     ref_processor.img = np.mean(imgs, axis=0)
@@ -396,7 +425,9 @@ def process_lost_flow(file,
         if unmatched:
             missing = [u['sample_frame'] for u in unmatched]
             print(f"Warning: no reference frame found within position_tol={position_tol} mm for sample frames "
-                  f"{missing}; falling back to the same frame index in ref_file for those.")
+                  f"{missing}; "
+                  + ("the mean of the good references will be used instead." if bad_ref_factor is not None
+                     else "falling back to the same frame index in ref_file for those."))
 
     # Tri bonnes / mauvaises refs (bulle d'air) et image moyenne des bonnes refs
     ref_correction = None
@@ -455,13 +486,13 @@ def process_lost_flow(file,
         sample_processor = XRDProcessor(file, frame=frame_arg, poni_file=poni_file,
                                         mask=mask_file, polarization_factor=polarization, entry=entry_sample)
         if ref_file is not None:
-            frame_group_ref = [ref_frame_map.get(f, f) for f in frame_group]
-            frame_arg_ref = frame_group_ref[0] if len(frame_group_ref) == 1 else frame_group_ref
+            frame_group_ref = get_ref_frame_group(frame_group, ref_frame_map, ref_correction)
+            frame_arg_ref = ref_frame_arg(frame_group_ref)
             ref_processor = XRDProcessor(ref_file, frame=frame_arg_ref, poni_file=poni_file, mask=mask_file, polarization_factor=polarization, entry=entry_ref)
-            # Remplacement des mauvaises refs du groupe par l'image moyenne des bonnes refs
+            # Remplacement des refs mauvaises ou absentes (None) par l'image moyenne des bonnes refs
             replaced = replace_bad_reference_frames(ref_processor, frame_group_ref, ref_correction)
             if replaced:
-                print(f"  -> ref frame(s) {replaced} mauvaise(s) remplacée(s) par la ref moyenne.")
+                print(f"  -> ref {['absente' if f is None else f for f in replaced]} remplacée(s) par la ref moyenne.")
         else:
             ref_processor = None
 
