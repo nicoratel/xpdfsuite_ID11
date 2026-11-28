@@ -17,9 +17,11 @@ from xpdfsuite_ID11.utilities_process import (
     extract_number_of_images,
     match_frames_by_motor_positions,
     replace_bad_reference_frames,
+    get_ref_frame_group,
+    ref_frame_arg,
 )
 
-from .configure import ExperimentConfig
+from .configure import ExperimentConfig, resolve_frame_group
 from .ref_filter import get_ref_correction, render_report
 position_tol=0.05
 
@@ -195,11 +197,15 @@ def render(cfg: ExperimentConfig) -> None:
 
                     if unmatched:
                         missing = [u["sample_frame"] for u in unmatched]
+                        fallback_txt = (
+                            "la moyenne des bonnes références sera utilisée à la place"
+                            if option == "lost_flow" and cfg.bad_ref_factor
+                            else "indice identique utilisé en secours pour celles-ci"
+                        )
                         st.warning(
                             f"Aucune image de référence trouvée à "
                             f"{position_tol * 1000:.0f} µm près pour les "
-                            f"frames échantillon {missing} ; indice identique "
-                            f"utilisé en secours pour celles-ci."
+                            f"frames échantillon {missing} ; {fallback_txt}."
                         )
 
                 # Tri bonnes / mauvaises références (bulle d'air), lost_flow uniquement
@@ -256,6 +262,17 @@ def render(cfg: ExperimentConfig) -> None:
                         f"will be skipped between consecutive groups."
                     )
 
+                # Saisie manuelle des frames (onglet Configure) : seules ces frames sont traitées,
+                # une courbe par frame (frame_binning et frame_step ignorés)
+                manual_groups = None
+                if cfg.frame_group is not None:
+                    manual_frames = resolve_frame_group(cfg.frame_group, nb_images)
+                    manual_groups = [[f] for f in manual_frames]
+                    nb_bins = len(manual_groups)
+                    st.info(f"Frame group manuel : {len(manual_frames)} frame(s) traitée(s) "
+                            f"individuellement (1 courbe par frame) : {manual_frames}")
+
+
                 st.session_state["nb_bins"] = nb_bins
 
                 # ---------------------------------------------------------
@@ -294,20 +311,17 @@ def render(cfg: ExperimentConfig) -> None:
                     base = bin_idx * frame_step_eff
 
                     # Frames moyennées / intégrées dans ce groupe
-                    frame_group = [
-                        base + k for k in range(frame_binning)
-                    ]
-
+                    frame_group = (
+                        list(manual_groups[bin_idx]) if manual_groups is not None
+                        else [base + k for k in range(frame_binning)]
+                    )
                     frame_arg = (
                         frame_group[0]
                         if len(frame_group) == 1
                         else frame_group
                     )
-
                     res[str(frame_group)] = {}
-
                     print(f"Processing frame group: {frame_group}")
-
                     sample_processor = XRDProcessor(
                         sample_file,
                         frame=frame_arg,
@@ -319,22 +333,12 @@ def render(cfg: ExperimentConfig) -> None:
                         polarization_factor=polarization,
                         entry=entry_sample,
                     )
-
                     # -----------------------------------------------------
                     # 5. Chargement du groupe de référence correspondant
                     # -----------------------------------------------------
                     if ref_file is not None:
-                        frame_group_ref = [
-                            ref_frame_map.get(f, f)
-                            for f in frame_group
-                        ]
-
-                        frame_arg_ref = (
-                            frame_group_ref[0]
-                            if len(frame_group_ref) == 1
-                            else frame_group_ref
-                        )
-
+                        frame_group_ref = get_ref_frame_group(frame_group, ref_frame_map, ref_correction)
+                        frame_arg_ref = ref_frame_arg(frame_group_ref)
                         ref_processor = XRDProcessor(
                             ref_file,
                             frame=frame_arg_ref,
@@ -350,7 +354,6 @@ def render(cfg: ExperimentConfig) -> None:
                             ref_processor, frame_group_ref, ref_correction)
                     else:
                         ref_processor = None
-
                     # Nom de la séquence de frames
                     if len(frame_group) == 1:
                         frame_str = str(frame_group[0])
@@ -358,12 +361,10 @@ def render(cfg: ExperimentConfig) -> None:
                         frame_str = (
                             f"{frame_group[0]}-{frame_group[-1]}"
                         )
-
                     # -----------------------------------------------------
                     # 6. Calcul du temps à partir des positions des moteurs
                     # -----------------------------------------------------
                     scanned = sample_processor.scanned_motors
-
                     # Position supposée constante sur les frames binnées :
                     # récupération de la position de la première frame réelle
                     # du groupe, et non de l'indice du bin.
@@ -375,7 +376,6 @@ def render(cfg: ExperimentConfig) -> None:
                         )
                         for motor, value in scanned.items()
                     }
-
                     # Vecteur [z, y] (moteur Z, moteur Y), voir docstring de convert_position_to_time
                     position_tuple = np.array([
                         next(
@@ -387,18 +387,14 @@ def render(cfg: ExperimentConfig) -> None:
                             0.0,
                         ),
                     ])
-
                     print(
                         f"position tuple for frame group {frame_group}: "
                         f"{position_tuple}"
                     )
-
                     time = convert_position_to_time(
                         position_tuple,
                         position0=position0,
-                        
                     )
-
                     # -----------------------------------------------------
                     # 7. Extraction du PDF
                     # -----------------------------------------------------
@@ -418,56 +414,37 @@ def render(cfg: ExperimentConfig) -> None:
                         rpoly=rpoly,
                        # Lorch=lorch,
                     )
-
                     # Stockage des résultats
                     res[str(frame_group)]["r"] = r
                     res[str(frame_group)]["G"] = G
                     res[str(frame_group)]["time"] = time
-
                     # -----------------------------------------------------
                     # 8. Tracé de G(r) décalé en fonction du temps
                     # -----------------------------------------------------
-                    
                     progress_bar_gr_lostflow.progress(
                         (bin_idx + 1) / nb_bins,
                         text=f"Calcul de la PDF {bin_idx + 1}/{nb_bins}",
                     )
-
                 # ---------------------------------------------------------
                 # 9. Finalisation et stockage dans la session Streamlit
                 # ---------------------------------------------------------
                 progress_bar_gr_lostflow.empty()
-
                 #st.session_state["fig_gr"] = fig
                 st.session_state["res"] = res
-
-
-
-
 #################################################################" STOP FLOW ########################################"
-
-
-
-
-            
             elif option == "stop_flow":
-
                 # ---------------------------------------------------------
                 # 1. Initialisation des données et de la référence
                 # ---------------------------------------------------------
                 if entry_sample is None:
                     eiger = ID11Data(sample_file)
                     entry_sample = eiger.entries[0]
-
                 nb_images = extract_number_of_images(
                     sample_file, entry_sample, poni_file
                 )
-
                 pdf_files = []
-
                 # Appariement des frames échantillon / référence
                 ref_frame_map = {}
-
                 if ref_file is not None:
                     matches, unmatched = match_frames_by_motor_positions(
                         sample_file,
@@ -476,12 +453,10 @@ def render(cfg: ExperimentConfig) -> None:
                         entry_sample=entry_sample,
                         entry_ref=entry_ref,
                     )
-
                     ref_frame_map = {
                         m["sample_frame"]: m["ref_frame"]
                         for m in matches
                     }
-
                     if unmatched:
                         missing = [u["sample_frame"] for u in unmatched]
                         st.warning(
@@ -490,13 +465,11 @@ def render(cfg: ExperimentConfig) -> None:
                             f"frames échantillon {missing} ; indice identique "
                             f"utilisé en secours pour celles-ci."
                         )
-
                 # ---------------------------------------------------------
                 # 2. Définition du pas et calcul du nombre de groupes
                 # ---------------------------------------------------------
                 if frame_binning < 1:
                     raise ValueError("frame_binning must be >= 1.")
-
                 if frame_step is None:
                     # Groupes consécutifs
                     frame_step_eff = frame_binning
@@ -507,46 +480,37 @@ def render(cfg: ExperimentConfig) -> None:
                             f"frame_step={frame_step} must be >= "
                             f"frame_binning={frame_binning}."
                         )
-
                     frame_step_eff = frame_step
-
                 if nb_images < frame_binning:
                     nb_bins = 0
                 else:
                     nb_bins = (
                         (nb_images - frame_binning) // frame_step_eff + 1
                     )
-
                 if nb_bins == 0:
                     raise ValueError(
                         f"frame_binning={frame_binning} is larger than "
                         f"the number of images ({nb_images})."
                     )
-
                 # Vérification des images restantes
                 n_images_used = (
                     (nb_bins - 1) * frame_step_eff + frame_binning
                 )
-
                 if n_images_used < nb_images:
                     print(
                         f"Warning: {nb_images - n_images_used} trailing "
                         f"image(s) will not be used."
                     )
-
                 if frame_step_eff > frame_binning:
                     print(
                         f"Info: {frame_step_eff - frame_binning} image(s) "
                         f"will be skipped between consecutive groups."
                     )
-
                 st.session_state["nb_bins"] = nb_bins
-
                 # ---------------------------------------------------------
                 # 3. Initialisation du processeur et de la figure
                 # ---------------------------------------------------------
                 res = {}
-
                 sample_processor = XRDProcessor(
                     sample_file,
                     frame=0,
@@ -558,37 +522,26 @@ def render(cfg: ExperimentConfig) -> None:
                     polarization_factor=polarization,
                     entry=entry_sample,
                 )
-
                 st.session_state["samplename"] = sample_processor.samplename
-
-                
                 progress_bar_gr_stopflow = st.progress(
                     0, text="Calcul du PDF en cours..."
                 )
-
                 # ---------------------------------------------------------
                 # 4. Calcul du PDF pour chaque groupe
                 # ---------------------------------------------------------
                 for bin_idx in range(nb_bins):
-
-                    
                     # Début du groupe courant
                     base = bin_idx * frame_step_eff
-
                     frame_group = [
                         base + k for k in range(frame_binning)
                     ]
-
                     frame_arg = (
                         frame_group[0]
                         if len(frame_group) == 1
                         else frame_group
                     )
-
                     res[str(frame_group)] = {}
-
                     print(f"Processing frame group: {frame_group}")
-
                     sample_processor = XRDProcessor(
                         sample_file,
                         frame=frame_arg,
@@ -600,47 +553,17 @@ def render(cfg: ExperimentConfig) -> None:
                         polarization_factor=polarization,
                         entry=entry_sample,
                     )
-
                     path_sf = Path(sample_file)
-
                     # Extraction du préfixe du sample
                     sample_name = path_sf.stem.split("_sf")[0]
-
                     # Reconstruction du chemin
-                    # Reconstruction du chemin
-                    try:
-                        filez2 = (
-                            path_sf.parent.parent
-                            / f"{sample_name}_scan_z2"
-                            / f"{sample_name}_scan_z2.h5"
+                    filez2 = (
+                        path_sf.parent.parent
+                        / f"{sample_name}_scan_z2"
+                        / f"{sample_name}_scan_z2.h5"
 )
-
-                        processor_scanz2 = XRDProcessor(
-                            filez2,
-                            poni_file=poni_file,
-                            mask=mask_path,
-                            dark=dark,
-                            flat=flat,
-                            spline=spline,
-                            polarization_factor=polarization,
-                            entry=entry_sample,
-                        )
-                    except:
-                        # fallback to scan z1 ( cas où pas de scan z2 a été fait)
-                        filez2 = (
-                                                        path_sf.parent.parent
-                                                        / f"{sample_name}_scan_z1"
-                                                        / f"{sample_name}_scan_z1.h5")
-                        processor_scanz2 = XRDProcessor(
-                                                        filez2,
-                                                        poni_file=poni_file,
-                                                        mask=mask_path,
-                                                        dark=dark,
-                                                        flat=flat,
-                                                        spline=spline,
-                                                        polarization_factor=polarization,
-                                                        entry=entry_sample,
-                                                    )
+                    processor_scanz2 = XRDProcessor(filez2, frame=0, poni_file=poni_file,
+                                            mask=mask_path, polarization_factor=polarization, entry=entry_sample)
 
                     # -----------------------------------------------------
                     # 5. Chargement de la référence correspondante

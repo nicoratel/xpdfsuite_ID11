@@ -17,9 +17,11 @@ from xpdfsuite_ID11.utilities_process import (
     extract_number_of_images,
     match_frames_by_motor_positions,
     replace_bad_reference_frames,
+    get_ref_frame_group,
+    ref_frame_arg,
 )
 
-from .configure import ExperimentConfig
+from .configure import ExperimentConfig, resolve_frame_group
 from .ref_filter import get_ref_correction, render_report
 position_tol=0.05
 
@@ -121,8 +123,11 @@ def render(cfg: ExperimentConfig) -> None:
         ref_frame_map = {m['sample_frame']: m['ref_frame'] for m in matches}
         if unmatched:
             missing = [u['sample_frame'] for u in unmatched]
+            fallback_txt = ("la moyenne des bonnes références sera utilisée à la place"
+                            if option == "lost_flow" and cfg.bad_ref_factor
+                            else "indice identique utilisé en secours pour celles-ci")
             st.warning(f"Aucune image de référence trouvée à {position_tol*1000:.0f} µm près pour les "
-                        f"frames échantillon {missing} ; indice identique utilisé en secours pour celles-ci.")
+                        f"frames échantillon {missing} ; {fallback_txt}.")
 
     if st.button("Plot I(q)", type="primary"):
             
@@ -185,6 +190,17 @@ def render(cfg: ExperimentConfig) -> None:
                             f"will be skipped between consecutive groups."
                         )
 
+                    # Saisie manuelle des frames (onglet Configure) : seules ces frames sont traitées,
+                    # une courbe par frame (frame_binning et frame_step ignorés)
+                    manual_groups = None
+                    if cfg.frame_group is not None:
+                        manual_frames = resolve_frame_group(cfg.frame_group, nb_images)
+                        manual_groups = [[f] for f in manual_frames]
+                        nb_bins = len(manual_groups)
+                        st.info(f"Frame group manuel : {len(manual_frames)} frame(s) traitée(s) "
+                                f"individuellement (1 courbe par frame) : {manual_frames}")
+
+
                     st.session_state["nb_bins"] = nb_bins
 
                     # Tri bonnes / mauvaises références (bulle d'air), lost_flow uniquement
@@ -233,18 +249,16 @@ def render(cfg: ExperimentConfig) -> None:
                         base = bin_idx * frame_step_eff
 
                         # Images à intégrer dans ce groupe
-                        frame_group = [
-                            base + k for k in range(frame_binning)
-                        ]
-
+                        frame_group = (
+                            list(manual_groups[bin_idx]) if manual_groups is not None
+                            else [base + k for k in range(frame_binning)]
+                        )
                         frame_arg = (
                             frame_group[0]
                             if len(frame_group) == 1
                             else frame_group
                         )
-
                         print(f"Integrating frame group: {frame_group}")
-
                         sample_processor = XRDProcessor(
                             sample_file,
                             frame=frame_arg,
@@ -256,14 +270,11 @@ def render(cfg: ExperimentConfig) -> None:
                             polarization_factor=polarization,
                             entry=entry_sample,
                         )
-
                         qsample, Isample = sample_processor.integrate()
-
                         # -----------------------------------------------------
                         # 4. Récupération des positions des moteurs
                         # -----------------------------------------------------
                         scanned = sample_processor.scanned_motors
-
                         # Position supposée constante sur les frames binnées :
                         # on récupère la position de la première frame du groupe.
                         position = {
@@ -274,7 +285,6 @@ def render(cfg: ExperimentConfig) -> None:
                             )
                             for motor, value in scanned.items()
                         }
-
                         # Vecteur [z, y] (moteur Z, moteur Y), voir docstring de convert_position_to_time
                         position_tuple = np.array([
                             next(
@@ -286,34 +296,21 @@ def render(cfg: ExperimentConfig) -> None:
                                 0.0,
                             ),
                         ])
-
                         print(
                             f"position tuple for frame group {frame_group}: "
                             f"{position_tuple}"
                         )
-
                         time = convert_position_to_time(
                             position_tuple,
                             position0=position0                       
                         )
-
                         # -----------------------------------------------------
                         # 5. Intégration de la référence, si disponible
                         # -----------------------------------------------------
                         Iref = None
-
                         if ref_file is not None:
-                            frame_group_ref = [
-                                ref_frame_map.get(f, f)
-                                for f in frame_group
-                            ]
-
-                            frame_arg_ref = (
-                                frame_group_ref[0]
-                                if len(frame_group_ref) == 1
-                                else frame_group_ref
-                            )
-
+                            frame_group_ref = get_ref_frame_group(frame_group, ref_frame_map, ref_correction)
+                            frame_arg_ref = ref_frame_arg(frame_group_ref)
                             ref_processor = XRDProcessor(
                                 ref_file,
                                 frame=frame_arg_ref,
@@ -325,12 +322,9 @@ def render(cfg: ExperimentConfig) -> None:
                                 polarization_factor=polarization,
                                 entry=entry_ref,
                             )
-
                             replace_bad_reference_frames(
                                 ref_processor, frame_group_ref, ref_correction)
-
                             qref, Iref = ref_processor.integrate()
-
                         # -----------------------------------------------------
                         # 6. Stockage des données brutes
                         # -----------------------------------------------------
@@ -341,14 +335,11 @@ def render(cfg: ExperimentConfig) -> None:
                             "Iref": Iref,
                             "color": couleur_courbe,
                         })
-
                         progress_bar_iq_lostflow.progress(
                             (bin_idx + 1) / nb_bins,
                             text=f"Intégration {bin_idx + 1}/{nb_bins}",
                         )
-
                     progress_bar_iq_lostflow.empty()
-
                     # ---------------------------------------------------------
                     # 7. Stockage dans la session Streamlit
                     # ---------------------------------------------------------
@@ -357,19 +348,14 @@ def render(cfg: ExperimentConfig) -> None:
                         "samplename": sample_processor.samplename,
                         "bins": bins_data,
                     }
-
-                
                 # ======================+ STOP FLOW =========================   
-                
 # ====================== STOP FLOW =========================
                 elif option == "stop_flow":
-
                     # ---------------------------------------------------------
                     # 1. Définition du pas et calcul du nombre de groupes
                     # ---------------------------------------------------------
                     if frame_binning < 1:
                         raise ValueError("frame_binning must be >= 1.")
-
                     if frame_step is None:
                         # Groupes consécutifs, sans saut d'images
                         frame_step_eff = frame_binning
@@ -381,7 +367,6 @@ def render(cfg: ExperimentConfig) -> None:
                                 f"frame_binning={frame_binning}."
                             )
                         frame_step_eff = frame_step
-
                     # Nombre de groupes complets possibles
                     if nb_images < frame_binning:
                         nb_bins = 0
@@ -389,32 +374,26 @@ def render(cfg: ExperimentConfig) -> None:
                         nb_bins = (
                             (nb_images - frame_binning) // frame_step_eff + 1
                         )
-
                     if nb_bins == 0:
                         raise ValueError(
                             f"frame_binning={frame_binning} is larger than "
                             f"the number of images ({nb_images})."
                         )
-
                     # Indice de la dernière image utilisée (exclusif)
                     n_images_used = (
                         (nb_bins - 1) * frame_step_eff + frame_binning
                     )
-
                     if n_images_used < nb_images:
                         print(
                             f"Warning: {nb_images - n_images_used} trailing image(s) "
                             f"will not be used."
                         )
-
                     if frame_step_eff > frame_binning:
                         print(
                             f"Info: {frame_step_eff - frame_binning} image(s) "
                             f"will be skipped between consecutive groups."
                         )
-
                     st.session_state["nb_bins"] = nb_bins
-
                     # ---------------------------------------------------------
                     # 2. Initialisation du processeur et des couleurs
                     # ---------------------------------------------------------
@@ -429,48 +408,36 @@ def render(cfg: ExperimentConfig) -> None:
                         polarization_factor=polarization,
                         entry=entry_sample,
                     )
-
                     st.session_state["samplename"] = sample_processor.samplename
-
                     palette = px.colors.sample_colorscale(
                         "Bluered",
                         [i / max(nb_bins - 1, 1) for i in range(nb_bins)],
                     )
-
                     # Stockage des données brutes, sans construire la figure
                     bins_data = []
-
                     progress_bar_iq_stopflow = st.progress(
                         0,
                         text="Intégration des frames en cours...",
                     )
-
                     # ---------------------------------------------------------
                     # 3. Intégration de chaque groupe d'images
                     # ---------------------------------------------------------
                     for bin_idx in range(nb_bins):
-
                         couleur_courbe = palette[bin_idx % len(palette)]
-
                         # Début du groupe courant
                         base = bin_idx * frame_step_eff
-
                         # Images constituant le groupe
                         frame_group = [
                             base + k for k in range(frame_binning)
                         ]
-
                         frame_arg = (
                             frame_group[0]
                             if len(frame_group) == 1
                             else frame_group
                         )
-
                         # Première frame du groupe, utilisée pour associer le temps
                         time_arg = frame_group[0]
-
                         print(f"Integrating frame group: {frame_group}")
-
                         sample_processor = XRDProcessor(
                             sample_file,
                             frame=frame_arg,
@@ -482,46 +449,26 @@ def render(cfg: ExperimentConfig) -> None:
                             polarization_factor=polarization,
                             entry=entry_sample,
                         )
-
                         path_sf = Path(sample_file)
-
                         # Extraction du préfixe du sample
                         sample_name = path_sf.stem.split("_sf")[0]
-
                         # Reconstruction du chemin
-                        try:
-                            filez2 = (
-                                path_sf.parent.parent
-                                / f"{sample_name}_scan_z2"
-                                / f"{sample_name}_scan_z2.h5"
-    )
+                        filez2 = (
+                            path_sf.parent.parent
+                            / f"{sample_name}_scan_z2"
+                            / f"{sample_name}_scan_z2.h5"
+)
 
-                            processor_scanz2 = XRDProcessor(
-                                filez2,
-                                poni_file=poni_file,
-                                mask=mask_path,
-                                dark=dark,
-                                flat=flat,
-                                spline=spline,
-                                polarization_factor=polarization,
-                                entry=entry_sample,
-                            )
-                        except:
-                            # fallback to scan z1 ( cas où pas de scan z2 a été fait)
-                            filez2 = (
-                                                            path_sf.parent.parent
-                                                            / f"{sample_name}_scan_z1"
-                                                            / f"{sample_name}_scan_z1.h5")
-                            processor_scanz2 = XRDProcessor(
-                                                            filez2,
-                                                            poni_file=poni_file,
-                                                            mask=mask_path,
-                                                            dark=dark,
-                                                            flat=flat,
-                                                            spline=spline,
-                                                            polarization_factor=polarization,
-                                                            entry=entry_sample,
-                                                        )
+                        processor_scanz2 = XRDProcessor(
+                            filez2,
+                            poni_file=poni_file,
+                            mask=mask_path,
+                            dark=dark,
+                            flat=flat,
+                            spline=spline,
+                            polarization_factor=polarization,
+                            entry=entry_sample,
+                        )
 
                         qsample, Isample = sample_processor.integrate()
 

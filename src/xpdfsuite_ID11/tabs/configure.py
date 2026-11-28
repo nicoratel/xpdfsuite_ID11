@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import ast
 import os
+import re
 import tempfile
 import numpy as np
 import streamlit as st
@@ -30,6 +32,50 @@ class ExperimentConfig:
     option: str
     position0: tuple | None
     bad_ref_factor: float | None = None  # None = filtrage des mauvaises refs désactivé
+    frame_group: slice | tuple | None = None  # saisie manuelle des frames à traiter (None = tous)
+
+
+_SLICE_RE = re.compile(r"\[?\s*(-?\d*)\s*:\s*(-?\d*)\s*(?::\s*(-?\d*))?\s*\]?")
+
+
+def _parse_frame_group(text):
+    """
+    Syntaxe Python -> slice ou tuple de frames ; vide -> None. Lève ValueError/SyntaxError si invalide.
+      '[0:6]', '0:6', '[:6]', '[2:]', '[0:10:2]', '[-3:]'  -> slice (résolue plus tard avec nb_images)
+      '[0, 2, 5]', '(0, 2, 5)', '3'                        -> tuple d'indices
+    """
+    text = (text or "").strip()
+    if not text:
+        return None
+    m = _SLICE_RE.fullmatch(text)
+    if m:
+        if text.startswith("[") != text.endswith("]"):
+            raise ValueError("crochets non appariés")
+        start, stop, step = (int(x) if x else None for x in m.groups())
+        if step == 0:
+            raise ValueError("pas nul")
+        return slice(start, stop, step)
+    value = ast.literal_eval(text)
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = (value,)
+    if (not isinstance(value, (list, tuple)) or not value
+            or any(not isinstance(i, int) or isinstance(i, bool) for i in value)):
+        raise ValueError("liste d'entiers attendue")
+    return tuple(value)
+
+
+def resolve_frame_group(frame_group, nb_images):
+    """Convertit la saisie (slice ou tuple) en liste d'indices de frames valides (0-based)."""
+    if isinstance(frame_group, slice):
+        frames = list(range(nb_images))[frame_group]
+    else:
+        frames = list(frame_group)
+        out = [f for f in frames if f < 0 or f >= nb_images]
+        if out:
+            raise ValueError(f"frame_group : indices {out} hors limites (0 à {nb_images - 1}).")
+    if not frames:
+        raise ValueError(f"frame_group ne sélectionne aucune frame (nombre d'images : {nb_images}).")
+    return frames
 
 
 def render() -> ExperimentConfig:
@@ -137,6 +183,22 @@ def render() -> ExperimentConfig:
                 help="décalage (en frames) (skip frames- permet de gagner du temps de traitement))")
         
         st.session_state["frame_step"] = frame_step if frame_step is not None else 1
+
+        frame_group = None
+        if option == "lost_flow":
+            frame_group_txt = st.text_input(
+                "Frame group (saisie manuelle, optionnel)",
+                value="",
+                placeholder="ex : [0:6]  ou  [0, 2, 5]",
+                help="Vide (None) = tous les groupes définis par binning/décalage. Sinon, seules ces frames "
+                     "sont traitées, une courbe par frame (binning et décalage ignorés). Syntaxe Python, "
+                     "indices 0-based : [0:6] = frames 0 à 5 (borne de fin exclue), [2:], [:6], [0:10:2], "
+                     "ou une liste/tuple : [0, 2, 5].")
+            try:
+                frame_group = _parse_frame_group(frame_group_txt)
+            except (ValueError, SyntaxError):
+                st.error("Frame group invalide : utiliser une slice Python ([0:6], [2:], [0:10:2]) "
+                         "ou une liste d'entiers ([0, 2, 5]).")
 
         position_tol = st.number_input(
             "Tolérance de position pour apparier échantillon/référence (mm)",
@@ -255,4 +317,5 @@ def render() -> ExperimentConfig:
         
         position0=position0,
         bad_ref_factor=bad_ref_factor,
+        frame_group=frame_group,
     )
