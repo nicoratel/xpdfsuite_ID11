@@ -489,22 +489,39 @@ def render(cfg: ExperimentConfig) -> None:
                         sample_name = path_sf.stem.split("_sf")[0]
 
                         # Reconstruction du chemin
-                        filez2 = (
-                            path_sf.parent.parent
-                            / f"{sample_name}_scan_z2"
-                            / f"{sample_name}_scan_z2.h5"
-)
+                        try:
+                            filez2 = (
+                                path_sf.parent.parent
+                                / f"{sample_name}_scan_z2"
+                                / f"{sample_name}_scan_z2.h5"
+    )
 
-                        processor_scanz2 = XRDProcessor(
-                            filez2,
-                            poni_file=poni_file,
-                            mask=mask_path,
-                            dark=dark,
-                            flat=flat,
-                            spline=spline,
-                            polarization_factor=polarization,
-                            entry=entry_sample,
-                        )
+                            processor_scanz2 = XRDProcessor(
+                                filez2,
+                                poni_file=poni_file,
+                                mask=mask_path,
+                                dark=dark,
+                                flat=flat,
+                                spline=spline,
+                                polarization_factor=polarization,
+                                entry=entry_sample,
+                            )
+                        except:
+                            # fallback to scan z1 ( cas où pas de scan z2 a été fait)
+                            filez2 = (
+                                                            path_sf.parent.parent
+                                                            / f"{sample_name}_scan_z1"
+                                                            / f"{sample_name}_scan_z1.h5")
+                            processor_scanz2 = XRDProcessor(
+                                                            filez2,
+                                                            poni_file=poni_file,
+                                                            mask=mask_path,
+                                                            dark=dark,
+                                                            flat=flat,
+                                                            spline=spline,
+                                                            polarization_factor=polarization,
+                                                            entry=entry_sample,
+                                                        )
 
                         qsample, Isample = sample_processor.integrate()
 
