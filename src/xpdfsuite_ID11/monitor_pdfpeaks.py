@@ -60,10 +60,14 @@ st.markdown("""
     """, unsafe_allow_html=True)
 
 # Add stop button in sidebar
-st.sidebar.markdown("---")
+if st.sidebar.button("🔄 Réinitialiser la session",type="secondary"):
+    st.session_state.clear()
+    st.rerun()
+
 if st.sidebar.button("🛑 Stop App", type="secondary"):
     st.success("👋 Thanks for using ID11 pipeline! Session ended.")
     st.stop()
+
 
 # Create three tabs as defined above
 tab1, tabiq, tabfitiq, tab2, tab3 = st.tabs(["⚙️ Configure Experiment", "📈 Plot raw data","📊 I(q) Time evolution ","🧮 Extract xPDF", "📊 G(r) Time evolution "])

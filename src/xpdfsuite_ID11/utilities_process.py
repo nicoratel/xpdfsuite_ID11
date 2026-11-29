@@ -6,7 +6,7 @@ import fabio
 from scipy.spatial import cKDTree
 from xpdfsuite_ID11.peakfit import fit_peak_pseudovoigt
 from pathlib import Path
-
+import hashlib
 
 def extract_number_of_images(file,entry,poni_file):
     
@@ -240,18 +240,7 @@ def prepare_bad_reference_correction(ref_file, entry_ref=None, mask_file=None, f
             'entry': entry_name}
 
 
-def get_good_mean_img(correction, dataset):
-    """
-    Image moyenne des bonnes refs (calculée une seule fois, puis stockée dans `correction`).
-    `dataset` est le dataset de frames de la ref (ex. `ref_processor.data`).
-    """
-    if correction['good_mean_img'] is None:
-        good_idx = [i for i in range(dataset.shape[0]) if i not in correction['bad']]
-        acc = np.zeros(dataset.shape[1:], dtype=np.float64)
-        for i in good_idx:
-            acc += np.asarray(dataset[i], dtype=np.float64)
-        correction['good_mean_img'] = acc / len(good_idx)
-    return correction['good_mean_img']
+
 
 
 def get_ref_frame_group(frame_group, ref_frame_map, correction):
@@ -274,27 +263,165 @@ def ref_frame_arg(frame_group_ref):
     return valid[0] if len(valid) == 1 else valid
 
 
+
+
+
+def _array_signature(array):
+    """Signature stable d'un tableau pour identifier les paramètres de traitement."""
+    if array is None:
+        return None
+
+    array = np.ascontiguousarray(array)
+    digest = hashlib.blake2b(array.view(np.uint8), digest_size=8).hexdigest()
+    return array.shape, str(array.dtype), digest
+
+
+def _processor_signature(processor):
+    """
+    Identifie les paramètres qui influencent l'image produite par XRDProcessor.
+    Permet de ne pas réutiliser une moyenne calculée avec un autre binning
+    ou d'autres corrections.
+    """
+    full = processor._full
+
+    return (
+        processor.filename,
+        processor.entry_str,
+        processor.poni_file,
+        processor.binning,
+        processor.normalize,
+        processor.integrated,
+        processor.dose_ref,
+        processor.polarization_factor,
+        getattr(processor, "spline", None),
+        _array_signature(full.get("mask")),
+        _array_signature(full.get("dark")),
+        _array_signature(full.get("flat")),
+    )
+
+
+def _make_reference_processor_like(processor, frame):
+    """
+    Reconstruit un XRDProcessor avec exactement les paramètres de traitement
+    du processeur de référence courant, mais pour une ou plusieurs autres frames.
+    """
+    return XRDProcessor(
+        processor.filename,
+        entry=processor.entry_str,
+        frame=frame,
+        poni_file=processor.poni_file,
+        mask=processor._full["mask"],
+        dark=processor._full["dark"],
+        flat=processor._full["flat"],
+        spline=getattr(processor, "spline", None),
+        polarization_factor=processor.polarization_factor,
+        normalize=processor.normalize,
+        integrated=processor.integrated,
+        dose_ref=processor.dose_ref,
+        binning=processor.binning,
+    )
+
+
+def get_good_mean_img(correction, ref_processor):
+    """
+    Calcule la moyenne des bonnes références avec les mêmes traitements
+    que le XRDProcessor courant : normalisation, pixels invalides et binning.
+
+    Le résultat est mis en cache dans correction, avec une clé dépendant
+    des paramètres de traitement.
+    """
+    good_idx = [
+        i for i in range(ref_processor.nb_frames_entry)
+        if i not in correction["bad"]
+    ]
+
+    if not good_idx:
+        raise ValueError(
+            "Toutes les images de référence sont considérées comme mauvaises."
+        )
+
+    signature = _processor_signature(ref_processor)
+
+    cache = correction.setdefault("processed_good_mean_cache", {})
+
+    if signature not in cache:
+        mean_processor = _make_reference_processor_like(
+            ref_processor, good_idx
+        )
+
+        try:
+            good_mean_img = mean_processor.img.copy()
+            good_mean_mask = mean_processor.mask.copy()
+        finally:
+            mean_processor.close()
+
+        cache[signature] = (good_mean_img, good_mean_mask)
+
+    return cache[signature]
+
+
 def replace_bad_reference_frames(ref_processor, frame_group_ref, correction):
     """
-    Remplace, dans `ref_processor.img`, les frames de ref mauvaises ou absentes (None) du
-    groupe `frame_group_ref` par l'image moyenne des bonnes refs. À appeler juste après la
-    création du `XRDProcessor` de la ref et avant `integrate()` / `extract_xpdf()`.
+    Remplace les références mauvaises ou absentes par la moyenne des bonnes
+    références, toutes traitées avec les paramètres du XRDProcessor courant.
 
-    Returns
-    -------
-    list : éléments de `frame_group_ref` remplacés (indices de refs mauvaises, ou None pour
-    une ref absente) ; liste vide si rien n'a été remplacé.
+    Les images sont normalisées et binnées avant leur moyenne.
+    Le masque est également actualisé.
     """
     if correction is None:
         return []
-    replaced = [f for f in frame_group_ref if f is None or f in correction['bad']]
+
+    replaced = [
+        f for f in frame_group_ref
+        if f is None or f in correction["bad"]
+    ]
+
     if not replaced:
         return []
-    good_mean_img = get_good_mean_img(correction, ref_processor.data)
-    imgs = [good_mean_img if (f is None or f in correction['bad'])
-            else np.asarray(ref_processor.data[f], dtype=np.float64)
-            for f in frame_group_ref]
-    ref_processor.img = np.mean(imgs, axis=0)
+
+    good_mean_img, good_mean_mask = get_good_mean_img(
+        correction, ref_processor
+    )
+
+    # Accumulateurs pour la moyenne du groupe, pixel par pixel.
+    shape = ref_processor.img.shape
+    total = np.zeros(shape, dtype=np.float64)
+    count = np.zeros(shape, dtype=np.int32)
+
+    for frame in frame_group_ref:
+
+        if frame is None or frame in correction["bad"]:
+            img = good_mean_img
+            mask = good_mean_mask
+
+        else:
+            # Recharge cette frame avec les mêmes paramètres que le processeur
+            # courant : normalisation, binning, masque, etc.
+            frame_processor = _make_reference_processor_like(
+                ref_processor, frame
+            )
+
+            try:
+                img = frame_processor.img.copy()
+                mask = frame_processor.mask.copy()
+            finally:
+                frame_processor.close()
+
+        valid = ~mask & np.isfinite(img)
+
+        total += np.where(valid, img, 0.0)
+        count += valid
+
+    # Moyenne en ignorant les pixels masqués ou invalides.
+    with np.errstate(invalid="ignore", divide="ignore"):
+        mean_img = total / count
+
+    invalid = count == 0
+    mean_img[invalid] = 0.0
+
+    ref_processor.img = mean_img
+    ref_processor.mask = invalid
+
     return replaced
 
 
@@ -336,6 +463,7 @@ def process_lost_flow(file,
                       frame_step=None,
                       nb_repeats=None,
                       frame_binning=1,
+                      pixel_binning=1,
                       entry_sample=None,
                       entry_ref=None,
                       #motor_names=('difftz', 'samty', 'samtz'),
@@ -484,11 +612,11 @@ def process_lost_flow(file,
         res[str(frame_group)] = {}
         print(f"Processing frame group: {frame_group}")
         sample_processor = XRDProcessor(file, frame=frame_arg, poni_file=poni_file,
-                                        mask=mask_file, polarization_factor=polarization, entry=entry_sample)
+                                        mask=mask_file, polarization_factor=polarization, entry=entry_sample, binning=pixel_binning)
         if ref_file is not None:
             frame_group_ref = get_ref_frame_group(frame_group, ref_frame_map, ref_correction)
             frame_arg_ref = ref_frame_arg(frame_group_ref)
-            ref_processor = XRDProcessor(ref_file, frame=frame_arg_ref, poni_file=poni_file, mask=mask_file, polarization_factor=polarization, entry=entry_ref)
+            ref_processor = XRDProcessor(ref_file, frame=frame_arg_ref, poni_file=poni_file, mask=mask_file, polarization_factor=polarization, entry=entry_ref,binning=pixel_binning)
             # Remplacement des refs mauvaises ou absentes (None) par l'image moyenne des bonnes refs
             replaced = replace_bad_reference_frames(ref_processor, frame_group_ref, ref_correction)
             if replaced:
@@ -819,7 +947,8 @@ def process_stop_flow(file,
                       entry_sample=None,
                       entry_ref=None,
                       motor_names=('difftz', 'samty'),
-                      position_tol=0.05
+                      position_tol=0.05,
+                      pixel_binning=1
                       ):
     """
     Process a single image from a stop-flow experiment, extracting the PDF.
@@ -916,25 +1045,34 @@ def process_stop_flow(file,
         print(f"Processing frame group: {bin_idx}")
         frame_arg = bin_idx
         sample_processor = XRDProcessor(file, frame=frame_arg, poni_file=poni_file,
-                                        mask=mask_file, polarization_factor=polarization, entry=entry_sample)
+                                        mask=mask_file, polarization_factor=polarization, entry=entry_sample,binning=pixel_binning)
 
         path_sf = Path(file)
 
         # Extraction du préfixe du sample
         sample_name = path_sf.stem.split("_sf")[0]
+        try: 
+            # Reconstruction du chemin
+            filez2 = (
+                path_sf.parent.parent
+                / f"{sample_name}_scan_z2"
+                / f"{sample_name}_scan_z2.h5"
+            )
 
-        # Reconstruction du chemin
-        filez2 = (
-            path_sf.parent.parent
-            / f"{sample_name}_scan_z2"
-            / f"{sample_name}_scan_z2.h5"
-        )
+            processor_scansz2 = XRDProcessor(filez2, poni_file=poni_file, mask=mask_file, polarization_factor=polarization, entry=entry_sample)
+        except:
+            filez2 = (
+                            path_sf.parent.parent
+                            / f"{sample_name}_scan_z1"
+                            / f"{sample_name}_scan_z1.h5"
+                        )
+            
+            processor_scansz2 = XRDProcessor(filez2, poni_file=poni_file, mask=mask_file, polarization_factor=polarization, entry=entry_sample)
 
-        processor_scansz2 = XRDProcessor(filez2, poni_file=poni_file, mask=mask_file, polarization_factor=polarization, entry=entry_sample)
         
         if ref_file is not None:
             frame_arg_ref = ref_frame_map.get(bin_idx, bin_idx)
-            ref_processor = XRDProcessor(ref_file, frame=frame_arg_ref, poni_file=poni_file, mask=mask_file, polarization_factor=polarization, entry=entry_ref)
+            ref_processor = XRDProcessor(ref_file, frame=frame_arg_ref, poni_file=poni_file, mask=mask_file, polarization_factor=polarization, entry=entry_ref,binning=pixel_binning)
         else:
             ref_processor = None
         frame_group = [bin_idx] 
@@ -1030,7 +1168,8 @@ def monitor_pdf_peaks_stop_flow(file,
                       entry_ref=None,
                       peak_positions=[2.3,2.9],
                       fit_window=0.4,
-                      plot=True):
+                      plot=True,
+                      pixel_binning=1):
 
     """
     Monitor the evolution of specific PDF peaks over a series of images from a lost-flow experiment.
@@ -1097,7 +1236,7 @@ def monitor_pdf_peaks_stop_flow(file,
                                        plot=False)
 
     processor = XRDProcessor(file, frame=0, poni_file=poni_file,
-                                        mask=mask_file, polarization_factor=polarization, entry=entry_sample)
+                                        mask=mask_file, polarization_factor=polarization, entry=entry_sample,binning=pixel_binning)
 
     path_sf = Path(file)
 
@@ -1105,14 +1244,24 @@ def monitor_pdf_peaks_stop_flow(file,
     sample_name = path_sf.stem.split("_sf")[0]
 
     # Reconstruction du chemin
-    filez2 = (
-        path_sf.parent.parent
-        / f"{sample_name}_scan_z2"
-        / f"{sample_name}_scan_z2.h5"
-    )
-    
-    processor_scanz2 = XRDProcessor(filez2, frame=0, poni_file=poni_file,
-                                            mask=mask_file, polarization_factor=polarization, entry=entry_sample)
+    try: 
+        filez2 = (
+            path_sf.parent.parent
+            / f"{sample_name}_scan_z2"
+            / f"{sample_name}_scan_z2.h5"
+        )
+        
+        processor_scanz2 = XRDProcessor(filez2, frame=0, poni_file=poni_file,
+                                                mask=mask_file, polarization_factor=polarization, entry=entry_sample)
+    except: 
+            filez2 = (
+                path_sf.parent.parent
+                / f"{sample_name}_scan_z1"
+                / f"{sample_name}_scan_z1.h5"
+            )
+            
+            processor_scanz2 = XRDProcessor(filez2, frame=0, poni_file=poni_file,
+                                                    mask=mask_file, polarization_factor=polarization, entry=entry_sample)
     
     reaction_time = compute_reaction_time_stop_flow(processor, processor_scanz2) # ndarray of corresponding reaction time for each frame
 

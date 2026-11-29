@@ -45,8 +45,11 @@ class ID11Data:
 
     avec ``dose_i = I_i * t_i`` (courant pico4 x temps d'exposition), ou
     ``dose_i = I_i`` si ``integrated=True`` (pico4 déjà intégré sur l'exposition).
-    ``dose_ref`` est la dose moyenne sur toutes les entries, ce qui conserve
-    l'ordre de grandeur des coups et permet de comparer les entries entre elles.
+    ``dose_ref`` est une constante d'échelle : elle ne change pas les rapports entre
+    frames. Par défaut ``dose_ref=1e6`` (ordre de grandeur de pico4), identique pour
+    tous les fichiers, ce qui permet de les comparer. ``dose_ref=None`` utilise la dose
+    moyenne sur toutes les entries DU FICHIER : dépend du fichier, à éviter pour
+    comparer des fichiers entre eux.
 
     Pour la propagation d'erreur (Poisson) : sigma_norm = sqrt(N_brut) * get_scale(...).
 
@@ -57,11 +60,15 @@ class ID11Data:
     integrated : bool
         True si pico4 est une charge/un nombre de coups déjà intégré sur le temps
         d'exposition (on ne multiplie alors pas par t). False si c'est un courant moyen.
+    dose_ref : float ou None
+        Constante d'échelle de la normalisation (voir ci-dessus). Défaut 1e6.
+        None : dose moyenne du fichier.
     """
 
     DETECTORS = ('eiger', 'frelon3')
 
-    def __init__(self, file_path, verbose=False, normalize=True, integrated=False):
+    def __init__(self, file_path, verbose=False, normalize=True, integrated=False,
+                 dose_ref=1e6):
         self.file_path = file_path
         self.h5_file = h5py.File(file_path, 'r')
         self.normalize = normalize
@@ -98,7 +105,10 @@ class ID11Data:
         self.monitor = {e: self.get_monitor(e) for e in self.entries}
         self.dose = {e: self.get_dose(e) for e in self.entries}
         valid = [d for d in self.dose.values() if d is not None]
-        self.dose_ref = float(np.mean(np.concatenate(valid))) if valid else None
+        if dose_ref is not None:
+            self.dose_ref = float(dose_ref)      # référence imposée (commune à plusieurs fichiers)
+        else:
+            self.dose_ref = float(np.mean(np.concatenate(valid))) if valid else None
         if self.normalize and valid and len(valid) != len(self.entries):
             missing = [e for e, d in self.dose.items() if d is None]
             warnings.warn(f"Entries sans dose valide (non normalisées) : {missing}")

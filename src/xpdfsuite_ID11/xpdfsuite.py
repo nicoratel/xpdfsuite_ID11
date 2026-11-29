@@ -1,9 +1,11 @@
 from .id11data import ID11Data
 from .pdf_extraction import compute_xPDF
 from pyFAI import load
+from pyFAI.detectors import Detector
 import fabio
 from matplotlib import pyplot as plt
 from matplotlib.colors import LogNorm
+import warnings
 import numpy as np
 from .id11data import ID11Data
 
@@ -15,6 +17,30 @@ def _mask_as_array(mask):
         return mask.astype(bool)
     
     return fabio.open(mask).data.astype(bool)
+
+
+def _bin_image(img, binning, mask=None):
+    """Binning (b x b) par moyenne. Les lignes/colonnes en trop en fin d'image
+    sont recadrées (l'origine du détecteur est conservée, donc la géométrie aussi).
+
+    Si `mask` est donné (bool, True = masqué), la moyenne se fait sur les pixels
+    valides ; un pixel binné n'est masqué que si tous ses sous-pixels le sont.
+    Renvoie (img_binnée, mask_binné) (mask_binné = None si mask=None)."""
+    b = int(binning)
+    if b == 1:
+        return img, mask
+    H, W = img.shape
+    h, w = H // b, W // b
+    a = np.asarray(img, dtype=np.float64)[:h*b, :w*b].reshape(h, b, w, b)
+    if mask is None:
+        return a.mean(axis=(1, 3)), None
+    valid = ~np.asarray(mask, dtype=bool)[:h*b, :w*b].reshape(h, b, w, b)
+    n = valid.sum(axis=(1, 3))
+    s = np.where(valid, a, 0.0).sum(axis=(1, 3))
+    with np.errstate(invalid='ignore', divide='ignore'):
+        out = s / n
+    out[n == 0] = 0.0
+    return out, (n == 0)
 
 
 
@@ -30,6 +56,10 @@ class XRDProcessor(ID11Data):
                  flat=None,
                  spline=None,
                  polarization_factor=0.99,
+                 normalize=True,
+                 integrated=False,
+                 dose_ref=1e6,
+                 binning=1,
                  verbose=False):
         """
         Initialise un processeur de données de diffraction X.
@@ -83,10 +113,40 @@ class XRDProcessor(ID11Data):
             Default is ``None``.
         spline : str, optional
             Path to a spline file for spline correction.
+        normalize : bool, optional
+            Si ``True`` (défaut), chaque frame est normalisée par la dose incidente
+            (sonde pico4) avant d'être moyennée : ``frame * dose_ref / dose_i``.
+            Les pixels invalides de l'Eiger (valeur max du dtype) sont masqués.
+            Voir :class:`ID11Data` pour le détail.
+        integrated : bool, optional
+            ``True`` si pico4 est déjà intégré sur l'exposition (dose = pico4),
+            ``False`` (défaut) si c'est un courant moyen (dose = pico4 * t).
+        dose_ref : float, optional
+            Constante d'échelle de la normalisation (défaut 1e6, ordre de grandeur
+            de pico4). Elle ne change pas les rapports entre frames mais doit être
+            identique pour comparer ou soustraire des fichiers entre eux
+            (échantillon / référence) ; la référence créée par
+            :meth:`extract_xpdf` hérite de celle de l'échantillon. ``None`` : dose
+            moyenne du fichier (dépend du fichier, à éviter pour comparer).
+        binning : int, optional
+            Binning b x b des pixels (défaut 1 = aucun). L'image, le masque, le
+            dark et le flat sont moyennés par blocs de b x b, et la géométrie
+            pyFAI est adaptée (taille de pixel x b). Les lignes/colonnes en trop
+            sont recadrées en fin d'image. Réduit le temps d'intégration d'un
+            facteur ~b², au prix de la résolution en q ; ne réduit pas le bruit
+            statistique de I(q) (l'intégration moyenne déjà ces pixels).
+            Le détecteur pyFAI est remplacé par un détecteur à pixels réguliers
+            (pixel x b) ; incompatible avec ``spline``.
         verbose : bool, optional
             If ``True``, print metadata and detector info. Default is ``False``.
         """
-        super().__init__(image_file, verbose=verbose)
+        if int(binning) < 1:
+            raise ValueError("binning doit être un entier >= 1")
+        if int(binning) > 1 and spline is not None:
+            raise ValueError("binning > 1 est incompatible avec une correction de spline "
+                             "(la spline est définie à la résolution native du détecteur).")
+        super().__init__(image_file, verbose=verbose, normalize=normalize,
+                         integrated=integrated, dose_ref=dose_ref)
         # héritage de ID11Data pour charger self.data ({entry: h5py.Dataset}),
         # et les métadonnées (self.positions, self.scanned_motors, self.times,
         # self.epoch, self.nb_frames, self.entries, ...), toutes indexées par entry.
@@ -112,10 +172,15 @@ class XRDProcessor(ID11Data):
                     "entry='mean' nécessite que toutes les entries aient le même nombre de frames "
                     f"pour être moyennées position par position. Nombres de frames trouvés : {nb_frames_per_entry}."
                 )
-            entries_stack = np.stack(
-                [self.entries_data[e][()] for e in self.entries], axis=0
-            )  # (n_entries, n_frames, H, W)
-            self.data = np.mean(entries_stack, axis=0)  # (n_frames, H, W), remplace le dict hérité
+            # moyenne position par position des frames NORMALISÉES (dose propre à chaque
+            # frame de chaque entry), en ignorant les pixels invalides (NaN)
+            n_pos = unique_counts.copy().pop()
+            first = self.entries_data[self.entries[0]]
+            self.data = np.empty((n_pos,) + tuple(first.shape[1:]), dtype=np.float32)
+            for pos in range(n_pos):
+                self.data[pos] = self._nanmean(
+                    lambda k: self._load_frame(self.entries[k], pos), range(len(self.entries)))[0]
+            # self.data : (n_frames, H, W) normalisé, remplace le dict hérité
             self.entry = list(self.entries)
             self.entry_str = 'mean'
             if verbose:
@@ -142,30 +207,37 @@ class XRDProcessor(ID11Data):
 
         #self.data = self.data[self.entry_str] if not is_mean_entry else self.data  # h5py.Dataset ou ndarray selon le cas
 
-        # ---- sélection de la frame au sein des données choisies (logique inchangée) ----
+        # ---- sélection de la frame au sein des données choisies ----
         if isinstance(frame, str) and frame == 'mean':
-            self.img = np.mean(self.data, axis=0) if nb_frames_total > 1 else np.asarray(self.data[0])
+            indices = range(nb_frames_total)
         elif isinstance(frame, (int, np.integer)):
             if frame < 0 or frame >= nb_frames_total:
                 raise ValueError(f"Frame index {frame} is out of bounds for {nb_frames_total} frames.")
-            self.img = np.asarray(self.data[frame])
+            indices = [int(frame)]
         elif isinstance(frame, (list, tuple, np.ndarray)):
             frames = np.asarray(frame, dtype=int)
             if frames.size == 0:
                 raise ValueError("Frame list is empty.")
             if frames.min() < 0 or frames.max() >= nb_frames_total:
                 raise ValueError(f"Frame indices {frames.tolist()} out of bounds for {nb_frames_total} frames.")
-            self.img = np.mean(np.asarray(self.data)[frames], axis=0)
+            indices = frames.tolist()
         else:
             raise ValueError(f"Invalid frame specification: {frame}. Expected 'mean', an integer or a list of integers.")
 
-        self.poni_file = poni_file
-        # load mask if provided, otherwise create an empty mask
-        if mask is not None:
-            mask_img = fabio.open(mask)
-            self.mask = mask_img.data
+        if is_mean_entry:
+            getter = lambda i: self.data[i]                    # déjà normalisé (float32, NaN)
         else:
-            self.mask = np.zeros_like(self.img)
+            getter = lambda i: self._load_frame(chosen_entry, i)  # normalisation à la volée
+        img, count = self._nanmean(getter, indices)
+        invalid = count == 0                      # pixel invalide dans toutes les frames retenues
+        self.img = np.where(invalid, 0.0, img)
+
+        self.poni_file = poni_file
+        # masque utilisateur (chemin fabio ou ndarray ; 1 = masqué) + pixels invalides
+        user_mask = _mask_as_array(mask) if mask is not None else np.zeros(self.img.shape, dtype=bool)
+        if user_mask.shape != self.img.shape:
+            raise ValueError(f"Le masque {user_mask.shape} n'a pas la même forme que l'image {self.img.shape}.")
+        self.mask = user_mask | invalid
 
         # load poni file if provided, and prepare pyFAI integrator
         if poni_file is not None:
@@ -179,11 +251,6 @@ class XRDProcessor(ID11Data):
                 if verbose:
                     print(f"  ✓ Spline appliquée au détecteur : '{self.spline}'")
 
-            if mask is not None:
-                mask_img = fabio.open(mask)
-                self.mask = mask_img.data.astype(bool)
-            else:
-                self.mask = np.zeros(self.img.shape, dtype=bool)
         else:
             raise ValueError(
                 "A PONI file is required for X-ray data. "
@@ -192,20 +259,49 @@ class XRDProcessor(ID11Data):
 
         # Load dark and flat correction images
         if dark is not None:
-            self.dark_img = fabio.open(dark)
-            self.dark = self.dark_img.data
-            nframes_dark = int(self.dark_img.header.get('nframes', 1))
-            print(f"Dark image loaded: {dark} with {nframes_dark} frame(s).")
+            if isinstance(dark, np.ndarray):
+                self.dark, nframes_dark = dark, 1
+            else:
+                self.dark_img = fabio.open(dark)
+                self.dark = self.dark_img.data
+                nframes_dark = int(self.dark_img.header.get('nframes', 1))
+            print(f"Dark image loaded: {dark if not isinstance(dark, np.ndarray) else 'array'} with {nframes_dark} frame(s).")
             diff = self.img - self.dark / nframes_dark
             print("Dark subtraction: min:", diff.min(), "  pixels négatifs:", (diff < 0).sum(), "/", diff.size)
         else:
             self.dark = None
         if flat is not None:
-            self.flat_img = fabio.open(flat)
-            self.flat = self.flat_img.data
+            if isinstance(flat, np.ndarray):
+                self.flat = flat
+            else:
+                self.flat_img = fabio.open(flat)
+                self.flat = self.flat_img.data
         else:
             self.flat = None
         self.polarization_factor = polarization_factor
+
+        # ---- binning (img, mask, dark, flat, géométrie pyFAI) ----
+        self.binning = int(binning)
+        # versions pleine résolution, conservées pour construire le processeur de référence
+        self._full = dict(mask=user_mask, dark=self.dark, flat=self.flat)
+        if self.binning > 1:
+            b = self.binning
+            self.img, self.mask = _bin_image(self.img, b, mask=self.mask)
+            if self.dark is not None:
+                self.dark = _bin_image(self.dark, b)[0]
+            if self.flat is not None:
+                self.flat = _bin_image(self.flat, b)[0]
+            # Détecteur régulier neuf à la bonne taille (pixel x b, forme de l'image binnée).
+            # On ne passe pas par `detector.binning` : un détecteur à coins de pixels stockés
+            # (NeXus, personnalisé) garde ses coins à pleine résolution et pyFAI plante
+            # (« operands could not be broadcast together »). Hypothèse : pixels réguliers.
+            old_det = self.ai.detector
+            self.ai.detector = Detector(pixel1=old_det.pixel1 * b, pixel2=old_det.pixel2 * b,
+                                        max_shape=self.img.shape, orientation=old_det.orientation)
+            self.ai.reset()
+            if verbose:
+                print(f"Binning {b}x{b} : image {self.img.shape}, "
+                      f"pixel {self.ai.detector.pixel1*1e6:.0f} x {self.ai.detector.pixel2*1e6:.0f} µm")
 
         # assign metadata for the selected entry (or mean of entries)
         if is_mean_entry:
@@ -224,6 +320,37 @@ class XRDProcessor(ID11Data):
             self.samplename = self.samplename[self.entry]
             self.command = self.command[self.entry]
         self.filename = image_file
+
+    # ------------------------------------------------------------------
+    # Lecture normalisée des frames
+    # ------------------------------------------------------------------
+    def _load_frame(self, entry, i):
+        """Frame `i` de `entry` en float32 : pixels invalides (Eiger : valeur max du
+        dtype) -> NaN, puis normalisation par la dose (facteur dose_ref / dose_i,
+        1 si normalize=False ou pico4 indisponible)."""
+        raw = self.entries_data[entry][i]
+        out = raw.astype(np.float32)
+        if raw.dtype.kind in 'ui':
+            out[raw == np.iinfo(raw.dtype).max] = np.nan
+        out *= np.float32(self.get_scale(entry, i))
+        return out
+
+    @staticmethod
+    def _nanmean(getter, indices):
+        """Moyenne de `getter(i)` pour i dans `indices`, en ignorant les NaN.
+        Renvoie (moyenne float64, nb de valeurs valides par pixel)."""
+        total = count = None
+        for i in indices:
+            f = getter(i)
+            ok = np.isfinite(f)
+            if total is None:
+                total = np.zeros(f.shape, dtype=np.float64)
+                count = np.zeros(f.shape, dtype=np.int32)
+            total += np.where(ok, f, 0.0)
+            count += ok
+        with np.errstate(invalid='ignore', divide='ignore'):
+            mean = total / count
+        return mean, count
 
     def integrate(self, npt=2500, plot=False):
         """
@@ -347,12 +474,15 @@ class XRDProcessor(ID11Data):
             ref_processor = XRDProcessor(
                 ref_diffraction_image,
                 poni_file=ref_poni_file if ref_poni_file is not None else self.poni_file,
-                mask=self.mask,
-                dark=self.dark,
-                flat=self.flat,
+                mask=self._full['mask'],      # versions pleine résolution : le binning
+                dark=self._full['dark'],      # est ré-appliqué par le processeur de réf.
+                flat=self._full['flat'],
                 spline=self.spline,
                 polarization_factor=self.polarization_factor,
-
+                normalize=self.normalize,
+                integrated=self.integrated,
+                dose_ref=self.dose_ref,       # MÊME échelle que l'échantillon (sinon bgscale faussé)
+                binning=self.binning,
                 verbose=False,
             )
 
@@ -445,6 +575,18 @@ def extract_xpdf(sample_processor,
     >>> results = extract_xpdf(sample, ref, composition='Au', interactive=False)
     >>> r, G = results
     """
+    if ref_processor is not None:
+        if (sample_processor.normalize and ref_processor.normalize
+                and sample_processor.dose_ref != ref_processor.dose_ref):
+            warnings.warn(
+                f"dose_ref différent entre échantillon ({sample_processor.dose_ref}) et "
+                f"référence ({ref_processor.dose_ref}) : les intensités ne sont pas à la même "
+                "échelle, la soustraction du fond sera faussée. Créer les deux XRDProcessor "
+                "avec le même dose_ref=...")
+        if sample_processor.binning != ref_processor.binning:
+            warnings.warn(
+                f"binning différent entre échantillon ({sample_processor.binning}) et "
+                f"référence ({ref_processor.binning}) : les grilles en q peuvent différer.")
     # Integrate sample
     q_sample, intensity_sample = sample_processor.integrate(plot=False)
     if qmaxinst is None:
@@ -815,7 +957,3 @@ class PDFInteractive:
         
         ui = self.widgets.HBox([self.sliders, self.plot_output])
         self.display(ui)
-
-
-
-       
