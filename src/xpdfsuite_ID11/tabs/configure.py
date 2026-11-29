@@ -33,6 +33,7 @@ class ExperimentConfig:
     position0: tuple | None
     bad_ref_factor: float | None = None  # None = filtrage des mauvaises refs désactivé
     frame_group: slice | tuple | None = None  # saisie manuelle des frames à traiter (None = tous)
+    pixel_binning: int = 1  # binning b x b des pixels de chaque image (1 = aucun)
 
 
 _SLICE_RE = re.compile(r"\[?\s*(-?\d*)\s*:\s*(-?\d*)\s*(?::\s*(-?\d*))?\s*\]?")
@@ -184,21 +185,35 @@ def render() -> ExperimentConfig:
         
         st.session_state["frame_step"] = frame_step if frame_step is not None else 1
 
+        pixel_binning = st.number_input(
+            "Binning des pixels (b × b)",
+            value=1,
+            min_value=1,
+            step=1,
+            help="Binning b×b des pixels de chaque image (1 = aucun) : l'image, le masque, le dark et "
+                 "le flat sont moyennés par blocs de b×b. Réduit le temps d'intégration d'un facteur ~b² "
+                 "au prix de la résolution en q. Incompatible avec un fichier spline.")
+        pixel_binning = int(pixel_binning)
+        if pixel_binning > 1 and spline is not None:
+            st.warning("Le binning des pixels est incompatible avec un fichier spline : "
+                       "il est ignoré (binning = 1). Retirer la spline pour l'utiliser.")
+            pixel_binning = 1
+        st.session_state["pixel_binning"] = pixel_binning
+
         frame_group = None
-        if option == "lost_flow":
-            frame_group_txt = st.text_input(
-                "Frame group (saisie manuelle, optionnel)",
-                value="",
-                placeholder="ex : [0:6]  ou  [0, 2, 5]",
-                help="Vide (None) = tous les groupes définis par binning/décalage. Sinon, seules ces frames "
-                     "sont traitées, une courbe par frame (binning et décalage ignorés). Syntaxe Python, "
-                     "indices 0-based : [0:6] = frames 0 à 5 (borne de fin exclue), [2:], [:6], [0:10:2], "
-                     "ou une liste/tuple : [0, 2, 5].")
-            try:
-                frame_group = _parse_frame_group(frame_group_txt)
-            except (ValueError, SyntaxError):
-                st.error("Frame group invalide : utiliser une slice Python ([0:6], [2:], [0:10:2]) "
-                         "ou une liste d'entiers ([0, 2, 5]).")
+        frame_group_txt = st.text_input(
+            "Frame group (saisie manuelle, optionnel)",
+            value="",
+            placeholder="ex : [0:6]  ou  [0, 2, 5]",
+            help="Vide (None) = tous les groupes définis par binning/décalage. Sinon, seules ces frames "
+                 "sont traitées, une courbe par frame (binning et décalage ignorés). Syntaxe Python, "
+                 "indices 0-based : [0:6] = frames 0 à 5 (borne de fin exclue), [2:], [:6], [0:10:2], "
+                 "ou une liste/tuple : [0, 2, 5].")
+        try:
+            frame_group = _parse_frame_group(frame_group_txt)
+        except (ValueError, SyntaxError):
+            st.error("Frame group invalide : utiliser une slice Python ([0:6], [2:], [0:10:2]) "
+                     "ou une liste d'entiers ([0, 2, 5]).")
 
         position_tol = st.number_input(
             "Tolérance de position pour apparier échantillon/référence (mm)",
@@ -265,40 +280,37 @@ def render() -> ExperimentConfig:
 
     # Géométrie de la cellule : renseignée seulement pour l'expérience lost_flow
     position0 = volume_coude = z_retour = debit = section = section_tri = volume_tri = None
-    bad_ref_factor = None
 
     if option == "lost_flow":
         st.markdown("### ⚡ Geometrie de la cellule µfluidique")
-        
-        col_lost_flow1, col_lost_flow2 = st.columns(2)
 
-        with col_lost_flow1:
-            # position0 tuple for the lost flow experiment (moteur Z, moteur Y)
+        # position0 tuple for the lost flow experiment (moteur Z, moteur Y)
+        position0 = st.text_input(
+            "Coordonnées de la position 0 après le mixer (format: Z, Y)",
+            value="-8.42, -21.29",
+            help="Entrez les coordonnées (moteur Z, moteur Y) de la position 0 après le mixer, "
+                 "séparées par une virgule.")
 
-            position0 = st.text_input("Coordonnées de la position 0 après le mixer (format: Z, Y)",
-        value="-8.42, -21.29",
-        help="Entrez les coordonnées (moteur Z, moteur Y) de la position 0 après le mixer, séparées par une virgule.")
+        # Conversion de la chaîne "1, 2" en tuple (1, 2)
+        try:
+            position0 = tuple(float(x.strip()) for x in position0.split(","))
+        except ValueError:
+            st.error("Veuillez entrer deux nombres valides séparés par une virgule.")
 
-            # Conversion de la chaîne "1, 2" en tuple (1, 2)
-            try:
-                position0 = tuple(float(x.strip()) for x in position0.split(","))
-            except ValueError:
-                st.error("Veuillez entrer deux nombres valides séparés par une virgule.")
-
-        with col_lost_flow2:
-            filter_bad_refs = st.checkbox(
-                "Filtrer les mauvaises références",
-                value=True,
-                help="Les frames de référence nettement moins intenses que la médiane sont remplacées "
-                     "par la moyenne des bonnes références (lost_flow uniquement).")
-            if filter_bad_refs:
-                bad_ref_factor = st.number_input(
-                    "Seuil d'intensité d'une mauvaise référence (x bonne réf.)",
-                    value=0.80, min_value=0.01, max_value=0.99, step=0.01, format="%.2f",
-                    help="Une ref est mauvaise si son intensité moyenne est inférieure à ce facteur x l'intensité "
-                         "d'une bonne ref (0.8 par défaut).")
-
-            
+    # Filtrage des mauvaises références : disponible pour lost_flow ET stop_flow
+    st.markdown("### 🔴 Filtrage des références")
+    bad_ref_factor = None   # None = filtrage désactivé
+    filter_bad_refs = st.checkbox(
+        "Filtrer les mauvaises références",
+        value=True,
+        help="Les frames de référence nettement moins intenses que la médiane sont remplacées "
+             "par la moyenne des bonnes références.")
+    if filter_bad_refs:
+        bad_ref_factor = st.number_input(
+            "Seuil d'intensité d'une mauvaise référence (x bonne réf.)",
+            value=0.80, min_value=0.01, max_value=0.99, step=0.01, format="%.2f",
+            help="Une ref est mauvaise si son intensité moyenne est inférieure à ce facteur x l'intensité "
+                 "d'une bonne ref (0.8 par défaut).")
 
     return ExperimentConfig(
         sample_file=sample_file,
@@ -318,4 +330,5 @@ def render() -> ExperimentConfig:
         position0=position0,
         bad_ref_factor=bad_ref_factor,
         frame_group=frame_group,
+        pixel_binning=pixel_binning,
     )

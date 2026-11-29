@@ -21,8 +21,8 @@ def _cached_correction(ref_file, entry_ref, mask_path, factor, mtime):
 
 
 def get_ref_correction(cfg):
-    """Correction de refs pour la config courante, ou None (non lost_flow, pas de ref, désactivée)."""
-    if cfg.option != "lost_flow" or cfg.ref_file is None or not cfg.bad_ref_factor:
+    """Correction de refs pour la config courante, ou None (pas de ref, désactivée)."""
+    if cfg.ref_file is None or not cfg.bad_ref_factor:
         return None
     return _cached_correction(cfg.ref_file, cfg.entry_ref, cfg.mask_path,
                               float(cfg.bad_ref_factor), os.path.getmtime(cfg.ref_file))

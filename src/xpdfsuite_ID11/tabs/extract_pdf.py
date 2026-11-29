@@ -113,17 +113,22 @@ def render(cfg: ExperimentConfig) -> None:
                         sample_processor0 = XRDProcessor(
                             sample_file, frame=0, poni_file=poni_file, mask=mask_path,
                             dark=dark, flat=flat, spline=spline,
-                            polarization_factor=polarization, entry=entry_sample,
+                            polarization_factor=polarization, entry=entry_sample,binning=cfg.pixel_binning
                         )
                         ref_processor0 = XRDProcessor(
                             ref_file, frame=0, poni_file=poni_file, mask=mask_path,
                             dark=dark, flat=flat, spline=spline,
-                            polarization_factor=polarization, entry=entry_ref,
+                            polarization_factor=polarization, entry=entry_ref,binning=cfg.pixel_binning
                         )
                         # Ref = DERNIÈRE frame de l'entry (et non la première) ; remplacée par la moyenne
                         # des bonnes refs si c'est une mauvaise ref
                         last_ref_frame = ref_processor0.nb_frames_entry - 1
-                        ref_processor0.img = np.asarray(ref_processor0.data[last_ref_frame])
+                        if last_ref_frame != 0:
+                            ref_processor0 = XRDProcessor(
+                                ref_file, frame=last_ref_frame, poni_file=poni_file, mask=mask_path,
+                                dark=dark, flat=flat, spline=spline,
+                                polarization_factor=polarization, entry=entry_ref, binning=cfg.pixel_binning
+                            )  # img normalisée par pico4 et binnée (et non la donnée brute pleine résolution)
                         replace_bad_reference_frames(ref_processor0, [last_ref_frame], get_ref_correction(cfg))
                         q0, I0 = sample_processor0.integrate()
                         q0ref, Iref0 = ref_processor0.integrate()
@@ -199,7 +204,7 @@ def render(cfg: ExperimentConfig) -> None:
                         missing = [u["sample_frame"] for u in unmatched]
                         fallback_txt = (
                             "la moyenne des bonnes références sera utilisée à la place"
-                            if option == "lost_flow" and cfg.bad_ref_factor
+                            if cfg.bad_ref_factor
                             else "indice identique utilisé en secours pour celles-ci"
                         )
                         st.warning(
@@ -208,7 +213,7 @@ def render(cfg: ExperimentConfig) -> None:
                             f"frames échantillon {missing} ; {fallback_txt}."
                         )
 
-                # Tri bonnes / mauvaises références (bulle d'air), lost_flow uniquement
+                # Tri bonnes / mauvaises références (bulle d'air)
                 ref_correction = get_ref_correction(cfg)
                 render_report(ref_correction, ref_frame_map)
 
@@ -289,7 +294,7 @@ def render(cfg: ExperimentConfig) -> None:
                     flat=flat,
                     spline=spline,
                     polarization_factor=polarization,
-                    entry=entry_sample,
+                    entry=entry_sample,binning=cfg.pixel_binning
                 )
 
                 st.session_state["samplename"] = sample_processor.samplename
@@ -331,7 +336,7 @@ def render(cfg: ExperimentConfig) -> None:
                         flat=flat,
                         spline=spline,
                         polarization_factor=polarization,
-                        entry=entry_sample,
+                        entry=entry_sample,binning=cfg.pixel_binning
                     )
                     # -----------------------------------------------------
                     # 5. Chargement du groupe de référence correspondant
@@ -348,7 +353,7 @@ def render(cfg: ExperimentConfig) -> None:
                             flat=flat,
                             spline=spline,
                             polarization_factor=polarization,
-                            entry=entry_ref,
+                            entry=entry_ref,binning=cfg.pixel_binning
                         )
                         replace_bad_reference_frames(
                             ref_processor, frame_group_ref, ref_correction)
@@ -459,12 +464,20 @@ def render(cfg: ExperimentConfig) -> None:
                     }
                     if unmatched:
                         missing = [u["sample_frame"] for u in unmatched]
+                        fallback_txt = (
+                            "la moyenne des bonnes références sera utilisée à la place"
+                            if cfg.bad_ref_factor
+                            else "indice identique utilisé en secours pour celles-ci"
+                        )
                         st.warning(
                             f"Aucune image de référence trouvée à "
                             f"{position_tol * 1000:.0f} µm près pour les "
-                            f"frames échantillon {missing} ; indice identique "
-                            f"utilisé en secours pour celles-ci."
+                            f"frames échantillon {missing} ; {fallback_txt}."
                         )
+
+                # Tri bonnes / mauvaises références (bulle d'air), comme en lost_flow
+                ref_correction = get_ref_correction(cfg)
+                render_report(ref_correction, ref_frame_map)
                 # ---------------------------------------------------------
                 # 2. Définition du pas et calcul du nombre de groupes
                 # ---------------------------------------------------------
@@ -520,7 +533,7 @@ def render(cfg: ExperimentConfig) -> None:
                     flat=flat,
                     spline=spline,
                     polarization_factor=polarization,
-                    entry=entry_sample,
+                    entry=entry_sample,binning=cfg.pixel_binning
                 )
                 st.session_state["samplename"] = sample_processor.samplename
                 progress_bar_gr_stopflow = st.progress(
@@ -551,34 +564,35 @@ def render(cfg: ExperimentConfig) -> None:
                         flat=flat,
                         spline=spline,
                         polarization_factor=polarization,
-                        entry=entry_sample,
+                        entry=entry_sample,binning=cfg.pixel_binning
                     )
                     path_sf = Path(sample_file)
                     # Extraction du préfixe du sample
                     sample_name = path_sf.stem.split("_sf")[0]
                     # Reconstruction du chemin
-                    filez2 = (
-                        path_sf.parent.parent
-                        / f"{sample_name}_scan_z2"
-                        / f"{sample_name}_scan_z2.h5"
-)
-                    processor_scanz2 = XRDProcessor(filez2, frame=0, poni_file=poni_file,
-                                            mask=mask_path, polarization_factor=polarization, entry=entry_sample)
+                    try:
+                        filez2 = (
+                            path_sf.parent.parent
+                            / f"{sample_name}_scan_z2"
+                            / f"{sample_name}_scan_z2.h5"
+    )
+                        processor_scanz2 = XRDProcessor(filez2, frame=0, poni_file=poni_file,
+                                                mask=mask_path, polarization_factor=polarization, entry=entry_sample)
+                    except:
+                        filez2 = (
+                            path_sf.parent.parent
+                            / f"{sample_name}_scan_z1"
+                            / f"{sample_name}_scan_z1.h5"
+    )
+                        processor_scanz2 = XRDProcessor(filez2, frame=0, poni_file=poni_file,
+                                                mask=mask_path, polarization_factor=polarization, entry=entry_sample)
 
                     # -----------------------------------------------------
                     # 5. Chargement de la référence correspondante
                     # -----------------------------------------------------
                     if ref_file is not None:
-                        frame_group_ref = [
-                            ref_frame_map.get(f, f)
-                            for f in frame_group
-                        ]
-
-                        frame_arg_ref = (
-                            frame_group_ref[0]
-                            if len(frame_group_ref) == 1
-                            else frame_group_ref
-                        )
+                        frame_group_ref = get_ref_frame_group(frame_group, ref_frame_map, ref_correction)
+                        frame_arg_ref = ref_frame_arg(frame_group_ref)
 
                         ref_processor = XRDProcessor(
                             ref_file,
@@ -589,8 +603,10 @@ def render(cfg: ExperimentConfig) -> None:
                             flat=flat,
                             spline=spline,
                             polarization_factor=polarization,
-                            entry=entry_ref,
+                            entry=entry_ref,binning=cfg.pixel_binning
                         )
+                        replace_bad_reference_frames(
+                            ref_processor, frame_group_ref, ref_correction)
                     else:
                         ref_processor = None
 
