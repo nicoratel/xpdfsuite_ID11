@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xpdfsuite_ID11"
-version = "0.1.20"
+version = "0.1.21"
 description = "Python toolkit for X-ray pair distribution function (xPDF) analysis from ID11 data"
 authors = [{name = "Nicolas Ratel-Ramond"}]
 readme = "README.md"
@@ -57,6 +57,7 @@ Issues = "https://github.com/nicoratel/xpdfsuite/issues"
 
 xpdfsuite-monitor = "xpdfsuite_ID11._launcher:main_monitor"
 xpdfsuite-h5-processor = "xpdfsuite_ID11._launcher_h5:main_h5_processor"
+extraction-cinetique = "xpdfsuite_ID11._launcher_kinetics:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
