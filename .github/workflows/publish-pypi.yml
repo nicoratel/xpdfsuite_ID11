@@ -10,12 +10,7 @@ jobs:
   build-and-publish:
     runs-on: ubuntu-latest
 
-    environment:
-      name: pypi
-      url: https://pypi.org/project/xpdfsuite-ID11/
 
-    permissions:
-      id-token: write
 
     steps:
       - name: Checkout
@@ -38,4 +33,7 @@ jobs:
         run: python -m twine check dist/*
 
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        run: python -m twine upload dist/*
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
