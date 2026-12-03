@@ -14,6 +14,7 @@ import streamlit as st
 
 import kinetics_core as _kc
 from file_picker import path_input
+from ref_filter import get_ref_correction, render_report
 from kinetics_core import (
     Params,
     bgscale_job,
@@ -72,7 +73,6 @@ with st.expander("Paramètres d'extraction (valeurs imposées pour toute la cin�
         r_peak = st.number_input("r du 1er pic (Å) pour auto-bgscale", value=2.8, step=0.1)
         position_tol = st.number_input("Tolérance position sample/ref (mm)", value=0.05, step=0.01)
         bad_ref_factor = st.number_input("Seuil mauvaise réf. (facteur)", value=0.8, step=0.05)
-
 with st.expander("Lost-flow : conversion position → temps"):
     l1, l2, l3, l4 = st.columns(4)
     y0 = l1.number_input("position0 y0 (mm)", value=-8.42, step=0.01)
@@ -115,6 +115,12 @@ if jobs:
         } for j in jobs],
         use_container_width=True, hide_index=True,
     )
+
+    # Affichage du rapport de correction des références
+    if jobs and jobs[0].ref_file:
+        st.header("1b. Références")
+        ref_correction = get_ref_correction(str(jobs[0].ref_file.parent), mask_file, bad_ref_factor)
+        render_report(ref_correction)
 
     # -------------------------------------------------------------- 3. bgscale
     st.header("2. bgscale")
