@@ -7,6 +7,9 @@ import numpy as np
 import streamlit as st
 import plotly.express as px
 import plotly.graph_objects as go
+import io
+import re
+import zipfile
 
 from xpdfsuite_ID11 import extract_xpdf, ID11Data, XRDProcessor
 from xpdfsuite_ID11.app_utilities import open_fig_in_browser
@@ -24,6 +27,109 @@ from xpdfsuite_ID11.utilities_process import (
 from .configure import ExperimentConfig, resolve_frame_group
 from .ref_filter import get_ref_correction, render_report
 position_tol=0.05
+
+
+def _safe(s: str) -> str:
+    """Nettoie une chaîne pour un nom de fichier."""
+    return re.sub(r"[^\w.\-+]+", "_", str(s)).strip("_")
+
+
+def build_dat_files(res: dict, source_name: str, option: str,
+                    ext: str = "dat", raw_G: bool = True) -> dict[str, str]:
+    """
+    Construit {nom_fichier: contenu_texte} pour chaque courbe G(r).
+
+    Nom : <source>_<option>_t<temps>s_frames<groupe>.<ext>
+    Header : '#t= xxxs' en première ligne.
+    """
+    files = {}
+    for frame_key, data in res.items():
+        r = np.asarray(data["r"])
+        G = np.asarray(data["G"])
+        t = data.get("time")
+
+        frames_str = _safe(frame_key.strip("[]").replace(", ", "-").replace(",", "-"))
+
+        if t is not None:
+            t_header = f"#t= {t:.2f}s"
+            t_name = f"t{t:.2f}s"
+        else:
+            t_header = "#t= NaNs"
+            t_name = "tNA"
+
+        fname = f"{_safe(source_name)}_{_safe(option)}_{t_name}_frames{frames_str}.{ext}"
+
+        buf = io.StringIO()
+        buf.write(t_header + "\n")
+        buf.write(f"#source= {source_name}\n")
+        buf.write(f"#frames= {frame_key}\n")
+        buf.write("#r(A)\tG(r)\n")
+        np.savetxt(buf, np.column_stack([r, G]), fmt="%.6e", delimiter="\t")
+        files[fname] = buf.getvalue()
+    return files
+
+
+def build_gr_files(res: dict, source_name: str, option: str, composition: str,
+                   bgscale: float, rpoly: float, qmaxinst: float, qmin: float,
+                   qmax: float, rmin: float, rmax: float, rstep: float) -> dict[str, str]:
+    """
+    Construit {nom_fichier: contenu_texte} pour chaque courbe G(r) au format xpdfsuite .gr.
+    Header contient tous les paramètres xpdfsuite.
+    """
+    files = {}
+    for frame_key, data in res.items():
+        r = np.asarray(data["r"])
+        G = np.asarray(data["G"])
+        t = data.get("time")
+
+        frames_str = _safe(frame_key.strip("[]").replace(", ", "-").replace(",", "-"))
+
+        if t is not None:
+            t_name = f"t{t:.2f}s"
+        else:
+            t_name = "tNA"
+
+        fname = f"{_safe(source_name)}_{_safe(option)}_{t_name}_frames{frames_str}.gr"
+
+        buf = io.StringIO()
+        # Configuration xpdfsuite
+        buf.write("[DEFAULT]\n\n")
+        buf.write("version = xpdfsuite 1.0\n\n")
+        buf.write("#input and output specifications\n")
+        buf.write("dataformat = q_A\n")
+        buf.write("outputtype = gr\n\n")
+        buf.write("#PDF calculation setup\n")
+        buf.write("mode = xrays\n")
+        buf.write(f"composition = {composition}\n")
+        buf.write(f"bgscale = {bgscale:.5f}\n")
+        buf.write(f"rpoly = {rpoly:.2f}\n")
+        buf.write(f"qmaxinst = {qmaxinst:.2f}\n")
+        buf.write(f"qmin = {qmin:.2f}\n")
+        buf.write(f"qmax = {qmax:.2f}\n")
+        buf.write(f"rmin = {rmin:.2f}\n")
+        buf.write(f"rmax = {rmax:.2f}\n")
+        buf.write(f"rstep = {rstep:.2f}\n\n")
+        buf.write("# End of config --------------------------------------------------------------\n")
+        buf.write("#### start data\n\n")
+        buf.write("#S 1\n")
+        buf.write("#L r(Å)  G(r)(Å^{-2})\n")
+
+        np.savetxt(
+            buf,
+            np.column_stack([r, G]),
+            fmt=["%.6f", "%.8f"],
+        )
+        files[fname] = buf.getvalue()
+    return files
+
+
+def zip_files(files: dict[str, str]) -> bytes:
+    mem = io.BytesIO()
+    with zipfile.ZipFile(mem, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, content in files.items():
+            zf.writestr(name, content)
+    return mem.getvalue()
+
 
 def render(cfg: ExperimentConfig) -> None:
     # --- Paramètres fournis par l'onglet « Configure Experiment » ---
@@ -766,3 +872,28 @@ def render(cfg: ExperimentConfig) -> None:
                 tab_title=fig_title,
                 filename=f"PDFs_{sample_name}.html"
             )
+        # ---------------------------------------------------------
+        # Export TXT / DAT / GR
+        # ---------------------------------------------------------
+        st.markdown("### 💾 Export des PDF")
+        col_e1, col_e2 = st.columns(2)
+        with col_e1:
+            export_ext = st.selectbox("Extension", ["dat", "txt", "gr"], key="export_ext")
+        source_name = Path(cfg.sample_file).stem if cfg.sample_file else sample_name
+
+        if export_ext == "gr":
+            dat_files = build_gr_files(res, source_name, cfg.option, composition,
+                                       bgscale, rpoly, qmaxinst, qmin, qmax, rmin, rmax, rstep)
+        else:
+            dat_files = build_dat_files(res, source_name, cfg.option, ext=export_ext)
+
+        with col_e2:
+            st.caption(f"{len(dat_files)} fichier(s), ex. : `{next(iter(dat_files))}`")
+
+        st.download_button(
+            "⬇️ Télécharger tout (ZIP)",
+            data=zip_files(dat_files),
+            file_name=f"PDFs_{_safe(source_name)}_{cfg.option}.zip",
+            mime="application/zip",
+            key="dl_zip_pdf",
+        )        
