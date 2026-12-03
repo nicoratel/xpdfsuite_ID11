@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import re
 import traceback
 import numpy as np
 import streamlit as st
@@ -15,7 +17,59 @@ from xpdfsuite_ID11.pdf_extraction import auto_bgscale, compute_xPDF
 from .configure_h5 import H5Config
 
 
-def _make_processor(file, frame, entry, cfg: H5Config) -> XRDProcessor:
+def _safe(s: str) -> str:
+    """Nettoie une chaîne pour un nom de fichier."""
+    return re.sub(r"[^\w.\-+]+", "_", str(s)).strip("_")
+
+
+def _build_gr_content(r, G, samplename: str, composition: str, bgscale: float,
+                      rpoly: float, qmaxinst: float, qmin: float, qmax: float,
+                      rmin: float, rmax: float, rstep: float) -> str:
+    """Génère le contenu d'un fichier .gr au format xpdfsuite."""
+    buf = io.StringIO()
+    # Configuration xpdfsuite
+    buf.write("[DEFAULT]\n\n")
+    buf.write("version = xpdfsuite 1.0\n\n")
+    buf.write("#input and output specifications\n")
+    buf.write("dataformat = q_A\n")
+    buf.write("outputtype = gr\n\n")
+    buf.write("#PDF calculation setup\n")
+    buf.write("mode = xrays\n")
+    buf.write(f"composition = {composition}\n")
+    buf.write(f"bgscale = {bgscale:.5f}\n")
+    buf.write(f"rpoly = {rpoly:.2f}\n")
+    buf.write(f"qmaxinst = {qmaxinst:.2f}\n")
+    buf.write(f"qmin = {qmin:.2f}\n")
+    buf.write(f"qmax = {qmax:.2f}\n")
+    buf.write(f"rmin = {rmin:.2f}\n")
+    buf.write(f"rmax = {rmax:.2f}\n")
+    buf.write(f"rstep = {rstep:.2f}\n\n")
+    buf.write("# End of config --------------------------------------------------------------\n")
+    buf.write("#### start data\n\n")
+    buf.write("#S 1\n")
+    buf.write("#L r(Å)  G(r)(Å^{-2})\n")
+
+    np.savetxt(
+        buf,
+        np.column_stack([r, G]),
+        fmt=["%.6f", "%.8f"],
+    )
+    return buf.getvalue()
+
+
+def _build_dat_content(r, G, t=None) -> str:
+    """Génère le contenu d'un fichier .dat au format simple."""
+    if t is not None:
+        t_header = f"#t= {t:.2f}s"
+    else:
+        t_header = "#t= NaNs"
+
+    buf = io.StringIO()
+    buf.write(t_header + "\n")
+    buf.write("#r(A)\tG(r)\n")
+    np.savetxt(buf, np.column_stack([r, G]), fmt="%.6e", delimiter="\t")
+    return buf.getvalue()
+
     return XRDProcessor(
         file, frame=frame, poni_file=cfg.poni_file, mask=cfg.mask_file,
         dark=cfg.dark_file, flat=cfg.flat_file, spline=cfg.spline_file,
@@ -296,14 +350,45 @@ def render(cfg: H5Config) -> None:
             )
 
     if st.session_state.get("res") is not None:
-        json_res = json.dumps(
-            st.session_state.get("res"), indent=4,
-            default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o),
-        )
-        st.download_button(
-            label="Download PDF data as JSON",
-            data=json_res,
-            file_name=f"pdf_data_sample_{st.session_state.get('samplename')}.json",
-            mime="application/json",
-            key="download_pdf_data",
-        )
+        st.markdown("### 💾 Export de la PDF")
+        col_d1, col_d2, col_d3 = st.columns(3)
+
+        samplename = st.session_state.get('samplename', 'sample')
+        r = st.session_state["res"]["frame"]["r"]
+        G = st.session_state["res"]["frame"]["G"]
+
+        with col_d1:
+            dat_content = _build_dat_content(r, G)
+            st.download_button(
+                label="⬇️ Télécharger .dat",
+                data=dat_content,
+                file_name=f"pdf_{_safe(samplename)}.dat",
+                mime="text/plain",
+                key="download_pdf_dat",
+            )
+
+        with col_d2:
+            gr_content = _build_gr_content(
+                r, G, samplename, composition, bgscale,
+                rpoly, qmaxinst, qmin, qmax, rmin, rmax, rstep
+            )
+            st.download_button(
+                label="⬇️ Télécharger .gr",
+                data=gr_content,
+                file_name=f"pdf_{_safe(samplename)}.gr",
+                mime="text/plain",
+                key="download_pdf_gr",
+            )
+
+        with col_d3:
+            json_res = json.dumps(
+                st.session_state.get("res"), indent=4,
+                default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o),
+            )
+            st.download_button(
+                label="⬇️ Télécharger JSON",
+                data=json_res,
+                file_name=f"pdf_data_sample_{samplename}.json",
+                mime="application/json",
+                key="download_pdf_data",
+            )
