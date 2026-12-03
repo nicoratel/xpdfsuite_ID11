@@ -98,6 +98,7 @@ if st.button("📂 Scanner le dossier"):
         files = discover_files(folder)
         st.session_state["kin_jobs"] = build_jobs(files)
         st.session_state["kin_warnings"] = files.warnings
+        st.session_state["kin_ref_files"] = files.refs  # Sauvegarder tous les fichiers de référence
         st.session_state.pop("kin_results", None)
     except Exception as exc:
         st.error(str(exc))
@@ -116,11 +117,14 @@ if jobs:
         use_container_width=True, hide_index=True,
     )
 
-    # Affichage du rapport de correction des références
-    if jobs and jobs[0].ref_file:
+    # Affichage du rapport de correction des références (trier tous les fichiers de référence)
+    ref_files = st.session_state.get("kin_ref_files", {})
+    if ref_files:
         st.header("1b. Références")
-        ref_correction = get_ref_correction(str(jobs[0].ref_file.parent), mask_file, bad_ref_factor)
-        render_report(ref_correction)
+        for z, ref_file in sorted(ref_files.items()):
+            st.subheader(f"Référence R_scan_z{z}")
+            ref_correction = get_ref_correction(str(ref_file), mask_file, bad_ref_factor)
+            render_report(ref_correction)
 
     # -------------------------------------------------------------- 3. bgscale
     st.header("2. bgscale")

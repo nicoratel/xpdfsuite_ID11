@@ -14,22 +14,21 @@ from xpdfsuite_ID11.utilities_process import (
 
 
 @st.cache_resource(show_spinner="Détection des mauvaises références...")
-def _cached_correction(ref_folder, mask_path, factor, mtime):
+def _cached_correction(ref_file, mask_path, factor, mtime):
     # mtime fait partie de la clé de cache : un fichier modifié est retraité.
-    # Pour kinetics, on utilise directement le dossier de références
     return prepare_bad_reference_correction(
-        ref_folder, entry_ref=None, mask_file=mask_path, factor=factor)
+        ref_file, entry_ref=None, mask_file=mask_path, factor=factor)
 
 
-def get_ref_correction(ref_folder, mask_path, bad_ref_factor):
-    """Correction de refs pour la config courante, ou None (pas de ref, désactivée)."""
-    if ref_folder is None or not bad_ref_factor:
+def get_ref_correction(ref_file, mask_path, bad_ref_factor):
+    """Correction de refs pour le fichier H5 de référence, ou None (pas de ref, désactivée)."""
+    if ref_file is None or not bad_ref_factor:
         return None
     try:
-        mtime = os.path.getmtime(ref_folder)
+        mtime = os.path.getmtime(ref_file)
     except (OSError, TypeError):
         return None
-    return _cached_correction(ref_folder, mask_path, float(bad_ref_factor), mtime)
+    return _cached_correction(ref_file, mask_path, float(bad_ref_factor), mtime)
 
 
 def render_report(correction, ref_frame_map=None) -> None:
