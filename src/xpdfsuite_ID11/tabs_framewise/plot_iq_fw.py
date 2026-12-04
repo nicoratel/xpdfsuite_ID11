@@ -1,4 +1,4 @@
-"""Onglet « Plot raw data » (framewise) : intégration des images et tracé de I(q) frame par frame."""
+"""Tab "Plot raw data" (framewise): image integration and frame-by-frame I(q) plotting."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from .ref_filter_fw import get_ref_correction, match_reference_frames, render_re
 
 
 def render(cfg: ExperimentConfig) -> None:
-    # --- Paramètres fournis par l'onglet « Configure Experiment » ---
+    # --- Parameters provided by the "Configure Experiment" tab ---
     sample_file = cfg.sample_file
     ref_file = cfg.ref_file
     poni_file = cfg.poni_file
@@ -36,26 +36,26 @@ def render(cfg: ExperimentConfig) -> None:
 
     st.markdown("## 📈 Plot raw data")
 
-    # ========== DÉTECTION AUTOMATIQUE DU BGSCALE ==========
+    # ========== AUTOMATIC BGSCALE DETECTION ==========
     if "composition_iq" not in st.session_state:
         st.session_state["composition_iq"] = st.session_state.get("composition", "Au")
     composition_iq = st.text_input(
-        "Chemical composition (pour la détection auto du bgscale)",
+        "Chemical composition (for automatic bgscale detection)",
         key="composition_iq",
         placeholder="e.g., Au, NaCl, Au3Cu",
     )
     auto_bgscale_enabled = st.checkbox(
-        "🔍 Détection automatique du bgscale (1er pic PDF)",
+        "🔍 Automatic bgscale detection (1st PDF peak)",
         value=st.session_state.get("auto_bgscale_enabled_iq", False),
         key="auto_bgscale_enabled_iq",
-        help="Recherche le bgscale qui maximise la hauteur du premier pic de G(r).",
+        help="Searches for the bgscale that maximizes the height of the first G(r) peak.",
     )
     if auto_bgscale_enabled:
-        if st.button("🔄 Calculer bgscale optimal", key="btn_auto_bgscale_iq"):
+        if st.button("🔄 Compute optimal bgscale", key="btn_auto_bgscale_iq"):
             if sample_file is None or ref_file is None:
-                st.error("Fichiers échantillon et référence requis pour la détection automatique.")
+                st.error("Sample and reference files are required for automatic detection.")
             else:
-                with st.spinner("Calcul du bgscale optimal..."):
+                with st.spinner("Computing the optimal bgscale..."):
                     sample_processor0 = XRDProcessor(
                         sample_file, frame=0, poni_file=poni_file, mask=mask_path,
                         dark=dark, flat=flat, spline=spline,
@@ -66,15 +66,15 @@ def render(cfg: ExperimentConfig) -> None:
                         dark=dark, flat=flat, spline=spline,
                         polarization_factor=polarization, entry=entry_ref,binning=cfg.pixel_binning
                     )
-                    # Ref = DERNIÈRE frame de l'entry (et non la première) ; remplacée par la moyenne
-                    # des bonnes refs si c'est une mauvaise ref
+                    # Ref = LAST frame of the entry (not the first); replaced by the average
+                    # of the good refs if it is a bad ref
                     last_ref_frame = ref_processor0.nb_frames_entry - 1
                     if last_ref_frame != 0:
                         ref_processor0 = XRDProcessor(
                             ref_file, frame=last_ref_frame, poni_file=poni_file, mask=mask_path,
                             dark=dark, flat=flat, spline=spline,
                             polarization_factor=polarization, entry=entry_ref, binning=cfg.pixel_binning
-                        )  # img normalisée par pico4 et binnée (et non la donnée brute pleine résolution)
+                        )  # image normalized by pico4 and binned (not the raw full-resolution data)
                     replace_bad_reference_frames(ref_processor0, [last_ref_frame], get_ref_correction(cfg))
                     q0, I0 = sample_processor0.integrate()
                     q0ref, Iref0 = ref_processor0.integrate()
@@ -84,11 +84,11 @@ def render(cfg: ExperimentConfig) -> None:
                         st.session_state["bgscale_value_iq"] = bg_opt
                         st.session_state["bgscale"] = bg_opt
                         st.success(
-                            f"bgscale optimal = {bg_opt:.4f} "
-                            f"(pic G(r) = {h_opt:.3f} à r = {r_found:.2f} Å)"
+                            f"optimal bgscale = {bg_opt:.4f} "
+                            f"(G(r) peak = {h_opt:.3f} at r = {r_found:.2f} Å)"
                         )
                     except Exception as exc:
-                        st.error(f"Échec de la détection automatique : {exc}")
+                        st.error(f"Automatic detection failed: {exc}")
 
     # ========== PLOT RAW DATA SECTION ==========
     #checkbox to substract reference data
@@ -117,12 +117,12 @@ def render(cfg: ExperimentConfig) -> None:
         else:
             nb_images = extract_number_of_images(sample_file, entry_sample, poni_file)
 
-            # 1. Groupes de frames à intégrer
+            # 1. Frame groups to integrate
             frame_groups = build_frame_groups(cfg, nb_images)
             nb_bins = len(frame_groups)
             st.session_state["nb_bins"] = nb_bins
 
-            # 2. Appariement sample/référence + tri bonnes / mauvaises références (bulle d'air)
+            # 2. Sample/reference matching + sorting of good / bad references (air bubble)
             ref_frame_map = match_reference_frames(cfg)
             ref_correction = get_ref_correction(cfg)
             render_report(ref_correction, ref_frame_map)
@@ -132,12 +132,12 @@ def render(cfg: ExperimentConfig) -> None:
                 [i / max(nb_bins - 1, 1) for i in range(nb_bins)],
             )
 
-            # Ne stocke que les données brutes pour permettre de rejouer
-            # le tracé sans refaire les intégrations coûteuses.
+            # Only store the raw data so that the plot can be replayed
+            # without redoing the costly integrations.
             bins_data = []
-            progress_bar_iq = st.progress(0, text="Intégration des frames en cours...")
+            progress_bar_iq = st.progress(0, text="Integrating frames...")
 
-            # 3. Intégration de chaque groupe d'images
+            # 3. Integration of each group of images
             for bin_idx, frame_group in enumerate(frame_groups):
                 frame_arg = frame_group[0] if len(frame_group) == 1 else frame_group
                 print(f"Integrating frame group: {frame_group}")
@@ -154,7 +154,7 @@ def render(cfg: ExperimentConfig) -> None:
                 )
                 qsample, Isample = sample_processor.integrate()
 
-                # 4. Intégration de la référence correspondante, si disponible
+                # 4. Integration of the corresponding reference, if available
                 Iref = None
                 if ref_file is not None:
                     frame_group_ref = get_ref_frame_group(frame_group, ref_frame_map, ref_correction)
@@ -172,7 +172,7 @@ def render(cfg: ExperimentConfig) -> None:
                     replace_bad_reference_frames(ref_processor, frame_group_ref, ref_correction)
                     qref, Iref = ref_processor.integrate()
 
-                # 5. Stockage des données brutes ("frame" = première frame du groupe)
+                # 5. Storage of the raw data ("frame" = first frame of the group)
                 bins_data.append({
                     "frame": frame_group[0],
                     "frames": frame_group,
@@ -183,20 +183,20 @@ def render(cfg: ExperimentConfig) -> None:
                 })
                 progress_bar_iq.progress(
                     (bin_idx + 1) / nb_bins,
-                    text=f"Intégration {bin_idx + 1}/{nb_bins}",
+                    text=f"Integrating {bin_idx + 1}/{nb_bins}",
                 )
             progress_bar_iq.empty()
 
-            # 6. Stockage dans la session Streamlit
+            # 6. Storage in the Streamlit session
             st.session_state["samplename"] = sample_processor.samplename
             st.session_state["iq_raw_data"] = {
                 "samplename": sample_processor.samplename,
                 "bins": bins_data,
             }
 
-    # ========== TRACÉ (peu coûteux, rejoué à chaque interaction du slider/case à cocher) ==========
-    # Reconstruit la figure à partir des données brutes mises en cache (pas de nouvelle intégration) :
-    # Iplot = Isample - bgscale * Iref est recalculé ici avec la valeur courante du slider.
+    # ========== PLOT (cheap, replayed on every slider/checkbox interaction) ==========
+    # Rebuilds the figure from the cached raw data (no new integration):
+    # Iplot = Isample - bgscale * Iref is recomputed here with the current slider value.
     iq_raw_data = st.session_state.get("iq_raw_data")
     if iq_raw_data and iq_raw_data.get("bins"):
         fig_title = f"I(q)-{st.session_state.get('samplename')}"
@@ -225,7 +225,7 @@ def render(cfg: ExperimentConfig) -> None:
 
         st.plotly_chart(fig, use_container_width=True)
 
-        if st.button("🪟 Ouvrir dans une fenêtre séparée", key="open_window_iq"):
+        if st.button("🪟 Open in a separate window", key="open_window_iq"):
             safe_name = f"iq_{iq_raw_data['samplename']}".replace(" ", "_")
             open_fig_in_browser(fig, tab_title=fig_title, filename=f"{safe_name}.html")
     st.download_button(

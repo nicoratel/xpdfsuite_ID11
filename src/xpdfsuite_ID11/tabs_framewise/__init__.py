@@ -1,1 +1,1 @@
-"""Un module par onglet de l'application (chacun expose une fonction render())."""
+"""One module per application tab (each exposes a render() function)."""

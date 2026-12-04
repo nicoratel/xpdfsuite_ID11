@@ -1,4 +1,4 @@
-"""Onglet « I(q) Frame evolution » : fit des pics de I(q) et évolution en fonction du numéro de frame."""
+"""Tab "I(q) Frame evolution": fit of the I(q) peaks and their evolution as a function of frame number."""
 
 import json
 import streamlit as st
@@ -19,27 +19,27 @@ def render() -> None:
 
     with col1:
         st.markdown("### Select the I(q) peaks to monitor")
-        
-        peak_positions = st.text_input("Sélection des ppositions de pics à suivre (format: X, Y, Z...)",
+
+        peak_positions = st.text_input("Selection of the peak positions to monitor (format: X, Y, Z...)",
                 value="1.0, 2.0",
-                help="Entrez les positions de pics à suivre, séparées par une virgule.")
-        
-        # Conversion de la chaîne "1, 2" en tuple (1, 2)
+                help="Enter the peak positions to monitor, separated by commas.")
+
+        # Convert the string "1, 2" into a tuple (1, 2)
         try:
             positions = tuple(float(x.strip()) for x in peak_positions.split(","))
         except ValueError:
-            st.error("Veuillez entrer deux nombres valides séparés par une virgule.")
+            st.error("Please enter valid numbers separated by commas.")
 
     with col2:
         st.markdown("### Select the fitting window for each peak")
-        fit_windowiq = st.number_input("Largeur de la fenêtre dq de fit autour de chaque pic",
+        fit_windowiq = st.number_input("Width of the dq fit window around each peak",
                 value=0.4,
                 step=0.01,
-                help="Entrez la largeur de la fenêtre de fit (deltaQ) autour de chaque pic.")
+                help="Enter the width of the fit window (deltaQ) around each peak.")
 
-    
+
     ######################"  Execution button to fit peaks and plot evolution  ########################"
-    
+
     if st.button("Fit I(q) peaks and plot evolution", type="primary"):
 
         iq_raw_data = st.session_state.get("iq_raw_data")
@@ -58,7 +58,7 @@ def render() -> None:
             for bin_data in bins:
                 qsample = bin_data["qsample"]
                 Isample = bin_data["Isample"]
-                # première frame du groupe : sert d'abscisse
+                # first frame of the group: used as the x value
                 frame_value = bin_data["frame"]
                 peak_evolution[frame_value] = {}
 
@@ -86,12 +86,12 @@ def render() -> None:
                         text=f"Fitting peaks... {done}/{total} (frame {frame_value}, peak {peak_pos} Å)"
                     )
 
-            progress_bar.empty()  # retire la barre une fois terminé
+            progress_bar.empty()  # remove the bar once finished
             st.session_state["peak_evolution"] = peak_evolution
 
             # make plotly plots for each peak position
-            
-            # Configuration des 4 sous-graphiques : (clé, titre de l'axe Y, ligne, colonne)
+
+            # Configuration of the 4 subplots: (key, Y axis title, row, column)
             panels = [
                 ('amplitude', 'Peak Amplitude', 1, 1),
                 ('area',      'Peak Area',      1, 2),
@@ -106,10 +106,10 @@ def render() -> None:
                 vertical_spacing=0.15,
             )
 
-            colors = px.colors.qualitative.Plotly  # une couleur par pic, cohérente entre les 4 graphiques
+            colors = px.colors.qualitative.Plotly  # one color per peak, consistent across the 4 plots
 
             for i, peak_pos in enumerate(positions):
-                # Collecte des données pour ce pic
+                # Collect the data for this peak
                 frame_numbers = []
                 data = {'amplitude': [], 'area': [], 'fwhm': [], 'center': []}
 
@@ -120,7 +120,7 @@ def render() -> None:
                         for key in data:
                             data[key].append(peak_data[key])
 
-                # Ajout d'une trace par sous-graphique
+                # Add one trace per subplot
                 for key, ylabel, row, col in panels:
                     fig2.add_trace(
                         go.Scatter(
@@ -128,15 +128,15 @@ def render() -> None:
                             y=data[key],
                             mode='lines+markers',
                             name=f'Peak at {peak_pos} Å',
-                            legendgroup=f'peak_{peak_pos}',      # cliquer sur la légende masque le pic partout
-                            showlegend=(row == 1 and col == 1),  # une seule entrée de légende par pic
+                            legendgroup=f'peak_{peak_pos}',      # clicking on the legend hides the peak everywhere
+                            showlegend=(row == 1 and col == 1),  # a single legend entry per peak
                             line=dict(color=colors[i % len(colors)]),
                             marker=dict(symbol='circle'),
                         ),
                         row=row, col=col,
                     )
 
-            # Axes : labels et grilles
+            # Axes: labels and grids
             for key, ylabel, row, col in panels:
                 fig2.update_xaxes(title_text='Frame number', showgrid=True, row=row, col=col)
                 fig2.update_yaxes(title_text=ylabel, showgrid=True, row=row, col=col)
@@ -154,14 +154,14 @@ def render() -> None:
     fig2_display = st.session_state.get("fig2_iq_peaks")
     if fig2_display is not None:
         st.plotly_chart(fig2_display, use_container_width=True)
-        if st.button("🪟 Ouvrir dans une fenêtre séparée", key="open_window_iq_peaks"):
+        if st.button("🪟 Open in a separate window", key="open_window_iq_peaks"):
             html = fig2_display.to_html(
                 full_html=True,
-                include_plotlyjs=True, 
+                include_plotlyjs=True,
                 config={"responsive": True},
             )
-            # Injection du titre de l'onglet
-            fig_title = f"Fit pics I(Q):{st.session_state.get('samplename', 'Unknown')}"
+            # Inject the tab title
+            fig_title = f"I(Q) peak fit:{st.session_state.get('samplename', 'Unknown')}"
             open_fig_in_browser(fig2_display, tab_title=fig_title, filename=f"fit_peaks_iq_{st.session_state.get('samplename', 'Unknown')}.html")
 
     st.download_button(

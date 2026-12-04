@@ -1,4 +1,4 @@
-"""Onglet « G(r) Frame evolution » : fit des pics de G(r) et évolution en fonction du numéro de frame."""
+"""Tab "G(r) Frame evolution": fit of the G(r) peaks and their evolution as a function of frame number."""
 
 import json
 import streamlit as st
@@ -17,39 +17,39 @@ def render() -> None:
 
     with col1:
         st.markdown("### Select the PDF peaks to monitor")
-        peak_positions = st.text_input("Sélection des ppositions de pics à suivre (format: X, Y, Z...)",
+        peak_positions = st.text_input("Selection of the peak positions to monitor (format: X, Y, Z...)",
                 value="2.3, 2.9",
-                help="Entrez les positions de pics à suivre, séparées par une virgule.")
-        
-        # Conversion de la chaîne "1, 2" en tuple (1, 2)
+                help="Enter the peak positions to monitor, separated by commas.")
+
+        # Convert the string "1, 2" into a tuple (1, 2)
         try:
             positions = tuple(float(x.strip()) for x in peak_positions.split(","))
         except ValueError:
-            st.error("Veuillez entrer deux nombres valides séparés par une virgule.")
+            st.error("Please enter valid numbers separated by commas.")
 
     with col2:
         st.markdown("### Select the fitting window for each peak")
-        fit_window = st.number_input("Largeur de la fenêtre de fit autour de chaque pic",
+        fit_window = st.number_input("Width of the fit window around each peak",
                 value=0.4,
                 step=0.01,
-                help="Entrez la largeur de la fenêtre de fit autour de chaque pic.")
+                help="Enter the width of the fit window around each peak.")
 
-    
+
     ######################"  Execution button to fit peaks and plot evolution  ########################"
-    
+
     if st.button("Fit PDF peaks and plot evolution", type="primary"):
         res = st.session_state.get("res")
-        
+
         if res is None:
             st.error("Please compute the PDF first in the previous tab.")
         else:
             peak_evolution = {}
             nb_frame_groups = len(res)
-            progress_bar_peaks = st.progress(0, text="Fit des pics en cours...")
+            progress_bar_peaks = st.progress(0, text="Fitting peaks...")
             for group_idx, (frame_group, data) in enumerate(res.items()):
                     r = res[frame_group]['r']
                     G = res[frame_group]['G']
-                    # première frame du groupe : sert d'abscisse
+                    # first frame of the group: used as the x value
                     frame_value = res[frame_group]['frame']
                     peak_evolution[frame_value] = {}
                     for peak_pos in positions:
@@ -67,12 +67,12 @@ def render() -> None:
                         except Exception as e:
                             print(f"Peak fitting failed for frame group {frame_group} at peak position {peak_pos}: {e}")
                             peak_evolution[frame_value][peak_pos] = None
-                    progress_bar_peaks.progress((group_idx + 1) / nb_frame_groups, text=f"Fit des pics {group_idx + 1}/{nb_frame_groups}")
+                    progress_bar_peaks.progress((group_idx + 1) / nb_frame_groups, text=f"Fitting peaks {group_idx + 1}/{nb_frame_groups}")
 
             progress_bar_peaks.empty()
             # make plotly plots for each peak position
-            
-            # Configuration des 4 sous-graphiques : (clé, titre de l'axe Y, ligne, colonne)
+
+            # Configuration of the 4 subplots: (key, Y axis title, row, column)
             panels = [
                 ('amplitude', 'Peak Amplitude', 1, 1),
                 ('area',      'Peak Area',      1, 2),
@@ -87,10 +87,10 @@ def render() -> None:
                 vertical_spacing=0.15,
             )
 
-            colors = px.colors.qualitative.Plotly  # une couleur par pic, cohérente entre les 4 graphiques
+            colors = px.colors.qualitative.Plotly  # one color per peak, consistent across the 4 plots
 
             for i, peak_pos in enumerate(positions):
-                # Collecte des données pour ce pic
+                # Collect the data for this peak
                 frame_numbers = []
                 data = {'amplitude': [], 'area': [], 'fwhm': [], 'center': []}
 
@@ -101,7 +101,7 @@ def render() -> None:
                         for key in data:
                             data[key].append(peak_data[key])
 
-                # Ajout d'une trace par sous-graphique
+                # Add one trace per subplot
                 for key, ylabel, row, col in panels:
                     fig.add_trace(
                         go.Scatter(
@@ -109,15 +109,15 @@ def render() -> None:
                             y=data[key],
                             mode='lines+markers',
                             name=f'Peak at {peak_pos} Å',
-                            legendgroup=f'peak_{peak_pos}',      # cliquer sur la légende masque le pic partout
-                            showlegend=(row == 1 and col == 1),  # une seule entrée de légende par pic
+                            legendgroup=f'peak_{peak_pos}',      # clicking on the legend hides the peak everywhere
+                            showlegend=(row == 1 and col == 1),  # a single legend entry per peak
                             line=dict(color=colors[i % len(colors)]),
                             marker=dict(symbol='circle'),
                         ),
                         row=row, col=col,
                     )
 
-            # Axes : labels et grilles
+            # Axes: labels and grids
             for key, ylabel, row, col in panels:
                 fig.update_xaxes(title_text='Frame number', showgrid=True, row=row, col=col)
                 fig.update_yaxes(title_text=ylabel, showgrid=True, row=row, col=col)
@@ -131,21 +131,21 @@ def render() -> None:
             )
 
             st.session_state["fig_pdf_peaks"] = fig
-            st.session_state["pdf_peak_evolution"] = peak_evolution  # <-- à ajouter
+            st.session_state["pdf_peak_evolution"] = peak_evolution  # <-- to be added
 
     fig_pdf_peaks_display = st.session_state.get("fig_pdf_peaks")
     if fig_pdf_peaks_display is not None:
         st.plotly_chart(fig_pdf_peaks_display, use_container_width=True)
-        if st.button("🪟 Ouvrir dans une fenêtre séparée", key="open_window_pdf_peaks"):
-            
-                
+        if st.button("🪟 Open in a separate window", key="open_window_pdf_peaks"):
+
+
             html = fig_pdf_peaks_display.to_html(
                 full_html=True,
-                include_plotlyjs=True, 
+                include_plotlyjs=True,
                 config={"responsive": True},
             )
-            # Injection du titre de l'onglet
-            fig_title = f"Fit pics G(r):{st.session_state.get('samplename', 'Unknown')}"
+            # Inject the tab title
+            fig_title = f"G(r) peak fit:{st.session_state.get('samplename', 'Unknown')}"
             open_fig_in_browser(fig_pdf_peaks_display, tab_title=fig_title, filename=f"fit_peaks_gr_{st.session_state.get('samplename', 'Unknown')}.html")
     st.download_button(
         label="Download PDF peak evolution data as JSON",

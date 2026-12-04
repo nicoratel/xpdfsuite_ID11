@@ -1,4 +1,4 @@
-"""Onglet « Extract xPDF » (framewise) : extraction des PDF G(r) pour chaque frame/groupe de frames."""
+"""Tab "Extract xPDF" (framewise): extraction of the G(r) PDFs for each frame/group of frames."""
 
 from __future__ import annotations
 from pathlib import Path
@@ -25,12 +25,12 @@ from .ref_filter_fw import get_ref_correction, match_reference_frames, render_re
 
 
 def _safe(s: str) -> str:
-    """Nettoie une chaîne pour un nom de fichier."""
+    """Cleans a string for use as a file name."""
     return re.sub(r"[^\w.\-+]+", "_", str(s)).strip("_")
 
 
 def _frames_tag(data: dict) -> str:
-    """'frame0012' pour une frame, 'frames0010-0014' pour un groupe (zéro-padding : tri alphabétique correct)."""
+    """'frame0012' for a single frame, 'frames0010-0014' for a group (zero-padding: correct alphabetical sorting)."""
     frames = data["frames"]
     if len(frames) == 1:
         return f"frame{frames[0]:04d}"
@@ -39,10 +39,10 @@ def _frames_tag(data: dict) -> str:
 
 def build_dat_files(res: dict, source_name: str, ext: str = "dat") -> dict[str, str]:
     """
-    Construit {nom_fichier: contenu_texte} pour chaque courbe G(r).
+    Builds {file_name: text_content} for each G(r) curve.
 
-    Nom : <source>_frame<NNNN>.<ext>  (ou _frames<NNNN>-<MMMM> pour un groupe de frames moyennées)
-    Header : '#frame= N' en première ligne (première frame du groupe).
+    Name: <source>_frame<NNNN>.<ext>  (or _frames<NNNN>-<MMMM> for a group of averaged frames)
+    Header: '#frame= N' on the first line (first frame of the group).
     """
     files = {}
     for data in res.values():
@@ -63,8 +63,8 @@ def build_gr_files(res: dict, source_name: str, composition: str,
                    bgscale: float, rpoly: float, qmaxinst: float, qmin: float,
                    qmax: float, rmin: float, rmax: float, rstep: float) -> dict[str, str]:
     """
-    Construit {nom_fichier: contenu_texte} pour chaque courbe G(r) au format xpdfsuite .gr
-    (même header que l'export de kin_app).
+    Builds {file_name: text_content} for each G(r) curve in xpdfsuite .gr format
+    (same header as the kin_app export).
     """
     files = {}
     for data in res.values():
@@ -72,7 +72,7 @@ def build_gr_files(res: dict, source_name: str, composition: str,
         G = np.asarray(data["G"])
 
         buf = io.StringIO()
-        # Configuration xpdfsuite
+        # xpdfsuite configuration
         buf.write("[DEFAULT]\n\n")
         buf.write("version = xpdfsuite 1.0\n\n")
         buf.write("#input and output specifications\n")
@@ -112,7 +112,7 @@ def zip_files(files: dict[str, str]) -> bytes:
 
 
 def render(cfg: ExperimentConfig) -> None:
-    # --- Paramètres fournis par l'onglet « Configure Experiment » ---
+    # --- Parameters provided by the "Configure Experiment" tab ---
     sample_file = cfg.sample_file
     ref_file = cfg.ref_file
     poni_file = cfg.poni_file
@@ -134,7 +134,7 @@ def render(cfg: ExperimentConfig) -> None:
     _default_rpoly = 0.9
     _default_lorch = True
     _default_composition = "Au"
-    
+
     # ========== INPUT PARAMETERS SECTION ==========
     st.markdown("## 📋 Input Parameters")
 
@@ -145,26 +145,26 @@ def render(cfg: ExperimentConfig) -> None:
     )
 
     st.markdown("## ⚙️ Extraction Parameters")
-    
+
     col_out1, col_out2, col_out3, col_out4 = st.columns(4)
-    
+
     with col_out1:
-        st.markdown("**Gamme de Rsouhaitée**")
+        st.markdown("**Desired R range**")
         rmin = st.number_input("rmin (Å)", value=0.0, step=0.1)
         rmax = st.number_input("rmax (Å)", value=50.0, step=0.1)
         rstep = st.number_input("rstep (Å)", value=0.01, step=0.001)
 
- 
-    
+
+
     with col_out2:
-        st.markdown("**Gamme de Q utilisée pour l'extraction**")
-        
+        st.markdown("**Q range used for the extraction**")
+
         qmin = st.number_input("qmin (Å⁻¹)", value=_default_qmin, step=0.01)
         qmax = st.number_input("qmax (Å⁻¹)", value=_default_qmax, step=0.01)
-        
+
 
     with col_out3:
-        st.markdown("**Paramètres pour la soustraction polynomiale**")
+        st.markdown("**Parameters for the polynomial subtraction**")
         qmaxinst = st.number_input("qmaxinst (Å⁻¹)", value=_default_qmaxinst, step=0.01,help="Maximum Q value for the instrument correction. If None, the maximum Q value will be used.")
         rpoly = st.number_input("rpoly", value=_default_rpoly, step=0.01, help="Polynomial correction parameter. It should be kept < 1.5.")
         lorch = st.checkbox("Lorch", value=_default_lorch, help="Apply Lorch modification to the Fourier transform. It is recommended to keep this option checked.")
@@ -172,24 +172,24 @@ def render(cfg: ExperimentConfig) -> None:
     with col_out4:
         st.markdown("**Background Scaling**")
         auto_bgscale_enabled = st.checkbox(
-            "🔍 Détection automatique (1er pic PDF)",
+            "🔍 Automatic detection (1st PDF peak)",
             value=st.session_state.get("auto_bgscale_enabled", False),
             key="auto_bgscale_enabled",
-            help="Recherche le bgscale qui maximise la hauteur du premier pic de G(r).",
+            help="Searches for the bgscale that maximizes the height of the first G(r) peak.",
         )
 
         if auto_bgscale_enabled:
             r_peak_auto = st.number_input(
-                "r du 1er pic (Å)",
+                "r of the 1st peak (Å)",
                 value=st.session_state.get("r_peak_auto", 2.8),
                 step=0.1,
                 key="r_peak_auto",
             )
-            if st.button("🔄 Calculer bgscale optimal", key="btn_auto_bgscale_extract"):
+            if st.button("🔄 Compute optimal bgscale", key="btn_auto_bgscale_extract"):
                 if sample_file is None or ref_file is None:
-                    st.error("Fichiers échantillon et référence requis pour la détection automatique.")
+                    st.error("Sample and reference files are required for automatic detection.")
                 else:
-                    with st.spinner("Calcul du bgscale optimal..."):
+                    with st.spinner("Computing the optimal bgscale..."):
                         sample_processor0 = XRDProcessor(
                             sample_file, frame=0, poni_file=poni_file, mask=mask_path,
                             dark=dark, flat=flat, spline=spline,
@@ -200,15 +200,15 @@ def render(cfg: ExperimentConfig) -> None:
                             dark=dark, flat=flat, spline=spline,
                             polarization_factor=polarization, entry=entry_ref,binning=cfg.pixel_binning
                         )
-                        # Ref = DERNIÈRE frame de l'entry (et non la première) ; remplacée par la moyenne
-                        # des bonnes refs si c'est une mauvaise ref
+                        # Ref = LAST frame of the entry (not the first); replaced by the average
+                        # of the good refs if it is a bad ref
                         last_ref_frame = ref_processor0.nb_frames_entry - 1
                         if last_ref_frame != 0:
                             ref_processor0 = XRDProcessor(
                                 ref_file, frame=last_ref_frame, poni_file=poni_file, mask=mask_path,
                                 dark=dark, flat=flat, spline=spline,
                                 polarization_factor=polarization, entry=entry_ref, binning=cfg.pixel_binning
-                            )  # img normalisée par pico4 et binnée (et non la donnée brute pleine résolution)
+                            )  # image normalized by pico4 and binned (not the raw full-resolution data)
                         replace_bad_reference_frames(ref_processor0, [last_ref_frame], get_ref_correction(cfg))
                         q0, I0 = sample_processor0.integrate()
                         q0ref, Iref0 = ref_processor0.integrate()
@@ -221,11 +221,11 @@ def render(cfg: ExperimentConfig) -> None:
                             )
                             st.session_state["bgscale_value"] = bg_opt
                             st.success(
-                                f"bgscale optimal = {bg_opt:.4f} "
-                                f"(pic G(r) = {h_opt:.3f} à r = {r_found:.2f} Å)"
+                                f"optimal bgscale = {bg_opt:.4f} "
+                                f"(G(r) peak = {h_opt:.3f} at r = {r_found:.2f} Å)"
                             )
                         except Exception as exc:
-                            st.error(f"Échec de la détection automatique : {exc}")
+                            st.error(f"Automatic detection failed: {exc}")
 
         if "bgscale_value" not in st.session_state:
             st.session_state["bgscale_value"] = _default_bgscale
@@ -236,27 +236,27 @@ def render(cfg: ExperimentConfig) -> None:
         st.session_state["bgscale"] = bgscale
 
 
-    if st.button("Calculer PDF", type="primary"):
+    if st.button("Compute PDF", type="primary"):
 
         if sample_file is None:
             st.error("Please upload sample file ")
         else:
             nb_images = extract_number_of_images(sample_file, entry_sample, poni_file)
 
-            # 1. Groupes de frames à traiter
+            # 1. Frame groups to process
             frame_groups = build_frame_groups(cfg, nb_images)
             nb_bins = len(frame_groups)
             st.session_state["nb_bins"] = nb_bins
 
-            # 2. Appariement sample/référence + tri bonnes / mauvaises références (bulle d'air)
+            # 2. Sample/reference matching + sorting of good / bad references (air bubble)
             ref_frame_map = match_reference_frames(cfg)
             ref_correction = get_ref_correction(cfg)
             render_report(ref_correction, ref_frame_map)
 
             res = {}
-            progress_bar_gr = st.progress(0, text="Calcul de la PDF en cours...")
+            progress_bar_gr = st.progress(0, text="Computing the PDF...")
 
-            # 3. Calcul du PDF pour chaque groupe d'images
+            # 3. PDF computation for each group of images
             for bin_idx, frame_group in enumerate(frame_groups):
                 frame_arg = frame_group[0] if len(frame_group) == 1 else frame_group
                 print(f"Processing frame group: {frame_group}")
@@ -272,7 +272,7 @@ def render(cfg: ExperimentConfig) -> None:
                     entry=entry_sample, binning=cfg.pixel_binning
                 )
 
-                # 4. Chargement du groupe de référence correspondant
+                # 4. Loading the corresponding reference group
                 if ref_file is not None:
                     frame_group_ref = get_ref_frame_group(frame_group, ref_frame_map, ref_correction)
                     ref_processor = XRDProcessor(
@@ -290,7 +290,7 @@ def render(cfg: ExperimentConfig) -> None:
                 else:
                     ref_processor = None
 
-                # 5. Extraction du PDF
+                # 5. PDF extraction
                 r, G = extract_xpdf(
                     sample_processor,
                     ref_processor=ref_processor,
@@ -307,21 +307,21 @@ def render(cfg: ExperimentConfig) -> None:
                     rpoly=rpoly,
                     # Lorch=lorch,
                 )
-                # "frame" = première frame du groupe
+                # "frame" = first frame of the group
                 res[str(frame_group)] = {"r": r, "G": G, "frame": frame_group[0], "frames": frame_group}
 
                 progress_bar_gr.progress(
                     (bin_idx + 1) / nb_bins,
-                    text=f"Calcul de la PDF {bin_idx + 1}/{nb_bins}",
+                    text=f"Computing PDF {bin_idx + 1}/{nb_bins}",
                 )
 
-            # 6. Finalisation et stockage dans la session Streamlit
+            # 6. Finalization and storage in the Streamlit session
             progress_bar_gr.empty()
             st.session_state["samplename"] = sample_processor.samplename
             st.session_state["res"] = res
 
     # =========================================================
-    # Reconstruction de la figure à partir des données stockées
+    # Rebuilding the figure from the stored data
     # =========================================================
 
     res = st.session_state.get("res")
@@ -368,7 +368,7 @@ def render(cfg: ExperimentConfig) -> None:
 
         st.plotly_chart(fig_gr_display, use_container_width=True)
 
-        if st.button("🪟 Ouvrir dans une fenêtre séparée", key="open_window_gr"):
+        if st.button("🪟 Open in a separate window", key="open_window_gr"):
             open_fig_in_browser(
                 fig_gr_display,
                 tab_title=f"G(r):{sample_name}",
@@ -378,7 +378,7 @@ def render(cfg: ExperimentConfig) -> None:
         # ---------------------------------------------------------
         # Export TXT / DAT / GR
         # ---------------------------------------------------------
-        st.markdown("### 💾 Export des PDF")
+        st.markdown("### 💾 Export PDFs")
         col_e1, col_e2 = st.columns(2)
         with col_e1:
             export_ext = st.selectbox("Extension", ["dat", "txt", "gr"], key="export_ext")
@@ -391,10 +391,10 @@ def render(cfg: ExperimentConfig) -> None:
             dat_files = build_dat_files(res, source_name, ext=export_ext)
 
         with col_e2:
-            st.caption(f"{len(dat_files)} fichier(s), ex. : `{next(iter(dat_files))}`")
+            st.caption(f"{len(dat_files)} file(s), e.g.: `{next(iter(dat_files))}`")
 
         st.download_button(
-            "⬇️ Télécharger tout (ZIP)",
+            "⬇️ Download all (ZIP)",
             data=zip_files(dat_files),
             file_name=f"PDFs_{_safe(source_name)}.zip",
             mime="application/zip",

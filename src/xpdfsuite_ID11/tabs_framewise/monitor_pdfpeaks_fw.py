@@ -48,7 +48,7 @@ st.markdown("""
 # Add stop button in sidebar
 st.sidebar.markdown("---")
 
-if st.sidebar.button("🔄 Réinitialiser la session",type="secondary"):
+if st.sidebar.button("🔄 Reset session",type="secondary"):
     st.session_state.clear()
     st.rerun()
 

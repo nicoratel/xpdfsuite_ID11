@@ -1,4 +1,4 @@
-"""Onglet « Configure Experiment » (framewise) : fichiers, paramètres de traitement, sélection des frames."""
+"""Tab "Configure Experiment" (framewise): files, processing parameters, frame selection."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from xpdfsuite_ID11.app_utilities import file_picker, folder_browser, list_files
 
 @dataclass
 class ExperimentConfig:
-    """Paramètres de l'expérience, produits par l'onglet Configure et lus par les autres."""
+    """Experiment parameters, produced by the Configure tab and read by the others."""
 
     sample_file: str | None
     ref_file: str | None
@@ -29,9 +29,9 @@ class ExperimentConfig:
     entry_ref: int | None
     frame_binning: int
     frame_step: int | None
-    bad_ref_factor: float | None = None  # None = filtrage des mauvaises refs désactivé
-    frame_group: slice | tuple | None = None  # saisie manuelle des frames à traiter (None = tous)
-    pixel_binning: int = 1  # binning b x b des pixels de chaque image (1 = aucun)
+    bad_ref_factor: float | None = None  # None = bad reference filtering disabled
+    frame_group: slice | tuple | None = None  # manual entry of the frames to process (None = all)
+    pixel_binning: int = 1  # b x b pixel binning of each image (1 = none)
 
 
 _SLICE_RE = re.compile(r"\[?\s*(-?\d*)\s*:\s*(-?\d*)\s*(?::\s*(-?\d*))?\s*\]?")
@@ -39,9 +39,9 @@ _SLICE_RE = re.compile(r"\[?\s*(-?\d*)\s*:\s*(-?\d*)\s*(?::\s*(-?\d*))?\s*\]?")
 
 def _parse_frame_group(text):
     """
-    Syntaxe Python -> slice ou tuple de frames ; vide -> None. Lève ValueError/SyntaxError si invalide.
-      '[0:6]', '0:6', '[:6]', '[2:]', '[0:10:2]', '[-3:]'  -> slice (résolue plus tard avec nb_images)
-      '[0, 2, 5]', '(0, 2, 5)', '3'                        -> tuple d'indices
+    Python syntax -> slice or tuple of frames; empty -> None. Raises ValueError/SyntaxError if invalid.
+      '[0:6]', '0:6', '[:6]', '[2:]', '[0:10:2]', '[-3:]'  -> slice (resolved later with nb_images)
+      '[0, 2, 5]', '(0, 2, 5)', '3'                        -> tuple of indices
     """
     text = (text or "").strip()
     if not text:
@@ -49,41 +49,41 @@ def _parse_frame_group(text):
     m = _SLICE_RE.fullmatch(text)
     if m:
         if text.startswith("[") != text.endswith("]"):
-            raise ValueError("crochets non appariés")
+            raise ValueError("unmatched brackets")
         start, stop, step = (int(x) if x else None for x in m.groups())
         if step == 0:
-            raise ValueError("pas nul")
+            raise ValueError("zero step")
         return slice(start, stop, step)
     value = ast.literal_eval(text)
     if isinstance(value, int) and not isinstance(value, bool):
         value = (value,)
     if (not isinstance(value, (list, tuple)) or not value
             or any(not isinstance(i, int) or isinstance(i, bool) for i in value)):
-        raise ValueError("liste d'entiers attendue")
+        raise ValueError("list of integers expected")
     return tuple(value)
 
 
 def resolve_frame_group(frame_group, nb_images):
-    """Convertit la saisie (slice ou tuple) en liste d'indices de frames valides (0-based)."""
+    """Converts the input (slice or tuple) into a list of valid frame indices (0-based)."""
     if isinstance(frame_group, slice):
         frames = list(range(nb_images))[frame_group]
     else:
         frames = list(frame_group)
         out = [f for f in frames if f < 0 or f >= nb_images]
         if out:
-            raise ValueError(f"frame_group : indices {out} hors limites (0 à {nb_images - 1}).")
+            raise ValueError(f"frame_group: indices {out} out of range (0 to {nb_images - 1}).")
     if not frames:
-        raise ValueError(f"frame_group ne sélectionne aucune frame (nombre d'images : {nb_images}).")
+        raise ValueError(f"frame_group selects no frame (number of images: {nb_images}).")
     return frames
 
 
 def build_frame_groups(cfg: ExperimentConfig, nb_images: int) -> list[list[int]]:
-    """Groupes de frames (0-based) à traiter : saisie manuelle (1 frame par groupe), sinon groupes de
-    `frame_binning` frames dont les débuts sont espacés de `frame_step`."""
+    """Frame groups (0-based) to process: manual entry (1 frame per group), otherwise groups of
+    `frame_binning` frames whose starts are spaced `frame_step` apart."""
     if cfg.frame_group is not None:
         frames = resolve_frame_group(cfg.frame_group, nb_images)
-        st.info(f"Frame group manuel : {len(frames)} frame(s) traitée(s) "
-                f"individuellement (1 courbe par frame) : {frames}")
+        st.info(f"Manual frame group: {len(frames)} frame(s) processed "
+                f"individually (1 curve per frame): {frames}")
         return [[f] for f in frames]
 
     binning = cfg.frame_binning
@@ -105,25 +105,25 @@ def build_frame_groups(cfg: ExperimentConfig, nb_images: int) -> list[list[int]]
 
 
 def frame_label(frame_group) -> str:
-    """'5' pour une frame, '10-14' pour un groupe de frames moyennées."""
+    """'5' for a single frame, '10-14' for a group of averaged frames."""
     if len(frame_group) == 1:
         return str(frame_group[0])
     return f"{frame_group[0]}-{frame_group[-1]}"
 
 
 def render() -> ExperimentConfig:
-    st.markdown("## ⚙️ Configuration de l'expérience")
+    st.markdown("## ⚙️ Experiment configuration")
     c1, c2 = st.columns([6, 1],vertical_alignment="bottom")
-    c1.text_input("Dossier de travail", key="data_root")
-    with c2.popover("Parcourir…", width='stretch'):
+    c1.text_input("Working directory", key="data_root")
+    with c2.popover("Browse…", width='stretch'):
         folder_browser()
 
     col_files, col_params = st.columns(2)
 
     with col_files:
-        st.markdown("### 📂 Téléverser les fichiers")
+        st.markdown("### 📂 Upload files")
         poni_file = st.file_uploader(
-                    "Fichier poni pour la calibration de l'instrument (obligatoire)",
+                    "Poni file for the instrument calibration (required)",
                     type=['poni'],
                     key="calibration file"
                     )
@@ -133,9 +133,9 @@ def render() -> ExperimentConfig:
                 tmp_poni.write(poni_file.getvalue())
                 poni_path = tmp_poni.name
             poni_file=poni_path
-            
+
         mask_file = st.file_uploader(
-                    "Fichier de masque (optionnel)",
+                    "Mask file (optional)",
                     type=['edf'],
                     key="mask file",
                 )
@@ -143,141 +143,141 @@ def render() -> ExperimentConfig:
         mask_path = None
 
         if mask_file is not None:
-            # On crée un fichier temporaire sur le disque dur
+            # Create a temporary file on disk
             with tempfile.NamedTemporaryFile(delete=False, suffix=".edf") as tmp_file:
-                tmp_file.write(mask_file.getvalue()) # On y écrit les octets du fichier téléchargé
-                mask_path = tmp_file.name # On récupère le chemin absolu (ex: /tmp/tmp_xyz.edf)
+                tmp_file.write(mask_file.getvalue()) # Write the bytes of the uploaded file to it
+                mask_path = tmp_file.name # Get the absolute path (e.g.: /tmp/tmp_xyz.edf)
 
-        
+
         dark_file = st.file_uploader(
-                    "Fichier dark (optionnel)",
+                    "Dark file (optional)",
                     type=['edf'],
                     key="dark file",
                 )
         dark = None
         if dark_file is not None:
-            # On crée un fichier temporaire sur le disque dur
+            # Create a temporary file on disk
             with tempfile.NamedTemporaryFile(delete=False, suffix=".edf") as tmp_file:
-                tmp_file.write(dark_file.getvalue()) # On y écrit les octets du fichier téléchargé
-                dark = tmp_file.name # On récupère le chemin absolu (ex: /tmp/tmp_xyz.edf)
+                tmp_file.write(dark_file.getvalue()) # Write the bytes of the uploaded file to it
+                dark = tmp_file.name # Get the absolute path (e.g.: /tmp/tmp_xyz.edf)
 
         flat_file = st.file_uploader(
-                    "Fichier flat (optionnel)",
+                    "Flat file (optional)",
                     type=['edf'],
                     key="flat file",
                 )
         flat = None
         if flat_file is not None:
-            # On crée un fichier temporaire sur le disque dur
+            # Create a temporary file on disk
             with tempfile.NamedTemporaryFile(delete=False, suffix=".edf") as tmp_file:
-                tmp_file.write(flat_file.getvalue()) # On y écrit les octets du fichier téléchargé
-                flat = tmp_file.name # On récupère le chemin absolu (ex: /tmp/tmp_xyz.edf)
+                tmp_file.write(flat_file.getvalue()) # Write the bytes of the uploaded file to it
+                flat = tmp_file.name # Get the absolute path (e.g.: /tmp/tmp_xyz.edf)
 
         spline_file = st.file_uploader(
-                    "Fichier spline (optionnel)",
+                    "Spline file (optional)",
                     type=['spline'],
                     key="spline file",
                 )
         spline = None
         if spline_file is not None:
-            # On crée un fichier temporaire sur le disque dur
+            # Create a temporary file on disk
             with tempfile.NamedTemporaryFile(delete=False, suffix=".spline") as tmp_file:
-                tmp_file.write(spline_file.getvalue()) # On y écrit les octets du fichier téléchargé
-                spline = tmp_file.name # On récupère le chemin absolu (ex: /tmp/tmp_xyz.spline)
+                tmp_file.write(spline_file.getvalue()) # Write the bytes of the uploaded file to it
+                spline = tmp_file.name # Get the absolute path (e.g.: /tmp/tmp_xyz.spline)
     with col_params:
-        st.markdown("### ⚙️ Paramètres de traitement")
-    # champs pour la longueur d'onde
+        st.markdown("### ⚙️ Processing parameters")
+    # wavelength fields
         polarization = st.number_input(
-                "Facteur de polarisation",
+                "Polarization factor",
                 value=0.99,
                 min_value=0.0,
                 max_value=1.0,
                 step=0.01,
                 format="%.2f",
-                help="entrer le facteur de polarisation."
+                help="Enter the polarization factor."
             )
         frame_binning = st.number_input(
-            "Regroupement d'images consécutives (binning)",
+            "Consecutive frame grouping (binning)",
             value=1,
             min_value=1,
             step=1,
-            help="nb de frames consécutives moyennées dans une série")
+            help="Number of consecutive frames averaged in a series")
         st.session_state["frame_binning"] = frame_binning if frame_binning is not None else 1
-        
+
         frame_step = st.number_input(
-                "Décalage entre les frames (None = pas de moyenne inter-séries)",
+                "Offset between frames (None = no averaging between series)",
                 value=None,
                 step=1,
-                help="décalage (en frames) (skip frames- permet de gagner du temps de traitement))")
-        
+                help="Offset (in frames) (skipping frames saves processing time)")
+
         st.session_state["frame_step"] = frame_step if frame_step is not None else 1
 
         pixel_binning = st.number_input(
-            "Binning des pixels (b × b)",
+            "Pixel binning (b × b)",
             value=1,
             min_value=1,
             step=1,
-            help="Binning b×b des pixels de chaque image (1 = aucun) : l'image, le masque, le dark et "
-                 "le flat sont moyennés par blocs de b×b. Réduit le temps d'intégration d'un facteur ~b² "
-                 "au prix de la résolution en q. Incompatible avec un fichier spline.")
+            help="b×b pixel binning of each image (1 = none): the image, mask, dark and "
+                 "flat are averaged in b×b blocks. Reduces the integration time by a factor of ~b² "
+                 "at the cost of q resolution. Incompatible with a spline file.")
         pixel_binning = int(pixel_binning)
         if pixel_binning > 1 and spline is not None:
-            st.warning("Le binning des pixels est incompatible avec un fichier spline : "
-                       "il est ignoré (binning = 1). Retirer la spline pour l'utiliser.")
+            st.warning("Pixel binning is incompatible with a spline file: "
+                       "it is ignored (binning = 1). Remove the spline to use it.")
             pixel_binning = 1
         st.session_state["pixel_binning"] = pixel_binning
 
         frame_group = None
         frame_group_txt = st.text_input(
-            "Frame group (saisie manuelle, optionnel)",
+            "Frame group (manual entry, optional)",
             value="",
-            placeholder="ex : [0:6]  ou  [0, 2, 5]",
-            help="Vide (None) = tous les groupes définis par binning/décalage. Sinon, seules ces frames "
-                 "sont traitées, une courbe par frame (binning et décalage ignorés). Syntaxe Python, "
-                 "indices 0-based : [0:6] = frames 0 à 5 (borne de fin exclue), [2:], [:6], [0:10:2], "
-                 "ou une liste/tuple : [0, 2, 5].")
+            placeholder="e.g.: [0:6]  or  [0, 2, 5]",
+            help="Empty (None) = all groups defined by binning/offset. Otherwise, only these frames "
+                 "are processed, one curve per frame (binning and offset ignored). Python syntax, "
+                 "0-based indices: [0:6] = frames 0 to 5 (end bound excluded), [2:], [:6], [0:10:2], "
+                 "or a list/tuple: [0, 2, 5].")
         try:
             frame_group = _parse_frame_group(frame_group_txt)
         except (ValueError, SyntaxError):
-            st.error("Frame group invalide : utiliser une slice Python ([0:6], [2:], [0:10:2]) "
-                     "ou une liste d'entiers ([0, 2, 5]).")
+            st.error("Invalid frame group: use a Python slice ([0:6], [2:], [0:10:2]) "
+                     "or a list of integers ([0, 2, 5]).")
 
         position_tol = st.number_input(
-            "Tolérance de position pour apparier échantillon/référence (mm)",
+            "Position tolerance for matching sample/reference (mm)",
             value=0.05,
             min_value=0.0,
             step=0.01,
             format="%.3f",
-            help="Tolérance (en mm, 0.05 mm = 50 µm) sur les positions des moteurs difftz, samty et samtz "
-                 "pour apparier chaque image de l'échantillon avec l'image de référence correspondante.")
+            help="Tolerance (in mm, 0.05 mm = 50 µm) on the difftz, samty and samtz motor positions "
+                 "to match each sample image with the corresponding reference image.")
 
-       
+
 
         root = st.session_state["data_root"]
         if os.path.isdir(root):
             save_config(data_root=root)
             files = list_files(root)
         else:
-            st.error("Dossier introuvable")
+            st.error("Directory not found")
             files = []
     col_sample, col_ref = st.columns(2)
 
     # ========== SAMPLE COLUMN ==========
     with col_sample:
-        st.markdown("### 🔵 Echantillon")
+        st.markdown("### 🔵 Sample")
 
-        st.markdown("#### Téléverser les données de diffraction")
+        st.markdown("#### Upload the diffraction data")
 
 
-        #if st.button("Parcourir sample data..."):
+        #if st.button("Browse sample data..."):
         #    st.session_state["sample_path"] = pick_file()
         #sample_file = st.session_state.get("sample_path")
-        sample_file = file_picker("Fichier de données de l'échantillon", "sample", files, root)
+        sample_file = file_picker("Sample data file", "sample", files, root)
 
-        
+
 
         entry_sample = st.number_input(
-                    "Valeur d'entrée dans le fichiers de données de l'échantillon",
+                    "Entry number in the sample data file",
                     value=0,
                     min_value=0,
                     step=1,
@@ -289,36 +289,36 @@ def render() -> ExperimentConfig:
         st.markdown("### 🔴 Reference")
 
         # --- 1. Upload files ---
-        st.markdown("#### Téléverser les fichiers")
+        st.markdown("#### Upload files")
 
-        
-        #if st.button("Parcourir reference data..."):
+
+        #if st.button("Browse reference data..."):
         #    st.session_state["ref_path"] = pick_file()
         #ref_file = st.session_state.get("ref_path")
-        ref_file = file_picker("Fichier de données de référence", "ref", files, root)
+        ref_file = file_picker("Reference data file", "ref", files, root)
 
         entry_ref = st.number_input(
-                    "Valeur d'entrée dans le fichier de données de référence",
+                    "Entry number in the reference data file",
                     value=0,
                     min_value=0,
                     step=1,
                     help="For h5 files, the entry number corresponds to the dataset index (starting from 0). For EDF files, the entry number is always 0.",
                 )
 
-    # Filtrage des mauvaises références
-    st.markdown("### 🔴 Filtrage des références")
-    bad_ref_factor = None   # None = filtrage désactivé
+    # Bad reference filtering
+    st.markdown("### 🔴 Reference filtering")
+    bad_ref_factor = None   # None = filtering disabled
     filter_bad_refs = st.checkbox(
-        "Filtrer les mauvaises références",
+        "Filter bad references",
         value=True,
-        help="Les frames de référence nettement moins intenses que la médiane sont remplacées "
-             "par la moyenne des bonnes références.")
+        help="Reference frames clearly less intense than the median are replaced "
+             "by the average of the good references.")
     if filter_bad_refs:
         bad_ref_factor = st.number_input(
-            "Seuil d'intensité d'une mauvaise référence (x bonne réf.)",
+            "Intensity threshold of a bad reference (x good ref.)",
             value=0.80, min_value=0.01, max_value=0.99, step=0.01, format="%.2f",
-            help="Une ref est mauvaise si son intensité moyenne est inférieure à ce facteur x l'intensité "
-                 "d'une bonne ref (0.8 par défaut).")
+            help="A ref is bad if its mean intensity is below this factor x the intensity "
+                 "of a good ref (0.8 by default).")
 
     return ExperimentConfig(
         sample_file=sample_file,
