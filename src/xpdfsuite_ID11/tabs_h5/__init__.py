@@ -1,3 +1,3 @@
-"""Module pour les onglets de l'application H5 Processor."""
+"""Module for the tabs of the H5 Processor application."""
 
 from __future__ import annotations

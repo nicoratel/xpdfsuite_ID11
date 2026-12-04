@@ -1,4 +1,4 @@
-"""Tab 3: PDF extraction (same workflow as the monitor's « Extract xPDF » tab, for one frame / mean)."""
+"""Tab 3: PDF extraction (same workflow as the monitor's "Extract xPDF" tab, for one frame / mean)."""
 
 from __future__ import annotations
 
@@ -18,16 +18,16 @@ from .configure_h5 import H5Config
 
 
 def _safe(s: str) -> str:
-    """Nettoie une chaîne pour un nom de fichier."""
+    """Sanitize a string for use in a file name."""
     return re.sub(r"[^\w.\-+]+", "_", str(s)).strip("_")
 
 
 def _build_gr_content(r, G, samplename: str, composition: str, bgscale: float,
                       rpoly: float, qmaxinst: float, qmin: float, qmax: float,
                       rmin: float, rmax: float, rstep: float) -> str:
-    """Génère le contenu d'un fichier .gr au format xpdfsuite."""
+    """Generate the content of a .gr file in xpdfsuite format."""
     buf = io.StringIO()
-    # Configuration xpdfsuite
+    # xpdfsuite configuration
     buf.write("[DEFAULT]\n\n")
     buf.write("version = xpdfsuite 1.0\n\n")
     buf.write("#input and output specifications\n")
@@ -58,7 +58,7 @@ def _build_gr_content(r, G, samplename: str, composition: str, bgscale: float,
 
 
 def _build_dat_content(r, G, t=None) -> str:
-    """Génère le contenu d'un fichier .dat au format simple."""
+    """Generate the content of a .dat file in simple format."""
     if t is not None:
         t_header = f"#t= {t:.2f}s"
     else:
@@ -70,6 +70,8 @@ def _build_dat_content(r, G, t=None) -> str:
     np.savetxt(buf, np.column_stack([r, G]), fmt="%.6e", delimiter="\t")
     return buf.getvalue()
 
+
+def _make_processor(file, frame, entry, cfg: H5Config) -> XRDProcessor:
     return XRDProcessor(
         file, frame=frame, poni_file=cfg.poni_file, mask=cfg.mask_file,
         dark=cfg.dark_file, flat=cfg.flat_file, spline=cfg.spline_file,
@@ -108,7 +110,7 @@ def _ensure_integration(cfg: H5Config, sample_file, ref_file, force: bool = Fals
     st.session_state["_pdf_I_sample"] = None
     st.session_state["_pdf_I_ref"] = None
     try:
-        with st.spinner("Intégration azimutale en cours..."):
+        with st.spinner("Azimuthal integration in progress..."):
             sample_processor = _make_processor(sample_file, cfg.frame_sample, cfg.entry_sample, cfg)
             if not np.any(sample_processor.img):
                 raise ValueError(
@@ -154,7 +156,7 @@ def render(cfg: H5Config) -> None:
 
     # Small status recap so you can see what the tab actually receives
     st.caption(
-        f"Échantillon : `{sample_file}` · Référence : `{ref_file if ref_file is not None else '— aucune —'}`"
+        f"Sample: `{sample_file}` · Reference: `{ref_file if ref_file is not None else '— none —'}`"
     )
 
     # ========== INPUT PARAMETERS SECTION ==========
@@ -171,13 +173,13 @@ def render(cfg: H5Config) -> None:
     col_out1, col_out2, col_out3, col_out4 = st.columns(4)
 
     with col_out1:
-        st.markdown("**Gamme de R souhaitée**")
+        st.markdown("**Desired R range**")
         rmin = st.number_input("rmin (Å)", value=0.0, step=0.1)
         rmax = st.number_input("rmax (Å)", value=50.0, step=0.1)
         rstep = st.number_input("rstep (Å)", value=0.01, step=0.001)
 
     with col_out2:
-        st.markdown("**Gamme de Q utilisée pour l'extraction**")
+        st.markdown("**Q range used for extraction**")
         qmin = st.slider(
             "qmin (Å⁻¹)", min_value=0.0, max_value=10.0,
             value=_default_qmin, step=0.01, key="qmin_slider",
@@ -188,7 +190,7 @@ def render(cfg: H5Config) -> None:
         )
 
     with col_out3:
-        st.markdown("**Paramètres pour la soustraction polynomiale**")
+        st.markdown("**Polynomial subtraction parameters**")
         qmaxinst = st.slider(
             "qmaxinst (Å⁻¹)", min_value=5.0, max_value=40.0,
             value=_default_qmaxinst, step=0.01, key="qmaxinst_slider",
@@ -207,26 +209,26 @@ def render(cfg: H5Config) -> None:
     with col_out4:
         st.markdown("**Background Scaling**")
         auto_bgscale_enabled = st.checkbox(
-            "🔍 Détection automatique (1er pic PDF)",
+            "🔍 Automatic detection (1st PDF peak)",
             value=st.session_state.get("auto_bgscale_enabled", False),
             key="auto_bgscale_enabled",
-            help="Recherche le bgscale qui maximise la hauteur du premier pic de G(r).",
+            help="Finds the bgscale that maximizes the height of the first G(r) peak.",
         )
 
         if auto_bgscale_enabled:
             r_peak_auto = st.number_input(
-                "r du 1er pic (Å)",
+                "r of 1st peak (Å)",
                 value=st.session_state.get("r_peak_auto", 2.8),
                 step=0.1,
                 key="r_peak_auto",
             )
-            if st.button("🔄 Calculer bgscale optimal", key="btn_auto_bgscale_extract"):
+            if st.button("🔄 Compute optimal bgscale", key="btn_auto_bgscale_extract"):
                 if ref_file is None:
-                    st.error("Un fichier de référence est requis pour la détection automatique.")
+                    st.error("A reference file is required for automatic detection.")
                 elif not _ensure_integration(cfg, sample_file, ref_file):
-                    st.error(f"Intégration indisponible : {st.session_state.get('_pdf_integration_error')}")
+                    st.error(f"Integration unavailable: {st.session_state.get('_pdf_integration_error')}")
                 else:
-                    with st.spinner("Calcul du bgscale optimal..."):
+                    with st.spinner("Computing optimal bgscale..."):
                         try:
                             bg_opt, h_opt, r_found = auto_bgscale(
                                 st.session_state["_pdf_q_sample"],
@@ -238,11 +240,11 @@ def render(cfg: H5Config) -> None:
                             )
                             st.session_state["bgscale_value"] = bg_opt
                             st.success(
-                                f"bgscale optimal = {bg_opt:.4f} "
-                                f"(pic G(r) = {h_opt:.3f} à r = {r_found:.2f} Å)"
+                                f"Optimal bgscale = {bg_opt:.4f} "
+                                f"(G(r) peak = {h_opt:.3f} at r = {r_found:.2f} Å)"
                             )
                         except Exception as exc:
-                            st.error(f"Échec de la détection automatique : {exc}")
+                            st.error(f"Automatic detection failed: {exc}")
 
         if "bgscale_value" not in st.session_state:
             st.session_state["bgscale_value"] = _default_bgscale
@@ -263,14 +265,14 @@ def render(cfg: H5Config) -> None:
 
     col_btn, col_auto, col_force = st.columns([1, 1.5, 1.5])
     with col_btn:
-        compute_clicked = st.button("🚀 Calculer la PDF", type="primary", key="btn_compute_pdf")
+        compute_clicked = st.button("🚀 Compute PDF", type="primary", key="btn_compute_pdf")
     with col_auto:
         auto_recompute_enabled = st.checkbox(
-            "Recalcul automatique (curseurs)", value=True, key="auto_recompute_pdf",
-            help="Recalcule la PDF dès qu'un paramètre d'extraction change, une fois le premier calcul effectué.",
+            "Automatic recalculation (sliders)", value=True, key="auto_recompute_pdf",
+            help="Recomputes the PDF as soon as an extraction parameter changes, once the first computation has been done.",
         )
     with col_force:
-        force_reint = st.checkbox("Forcer la ré-intégration", value=False, key="force_reint")
+        force_reint = st.checkbox("Force re-integration", value=False, key="force_reint")
 
     # Auto-recompute: only after a first computation, only if the integration is still valid
     # (same files/calibration), and only if an extraction parameter changed.
@@ -290,7 +292,7 @@ def render(cfg: H5Config) -> None:
         st.session_state["_pdf_calc_error"] = None
         if _ensure_integration(cfg, sample_file, ref_file, force=force_reint and compute_clicked):
             try:
-                with st.spinner("Calcul de la PDF en cours..."):
+                with st.spinner("PDF calculation in progress..."):
                     r, G = compute_xPDF(
                         st.session_state["_pdf_q_sample"],
                         st.session_state["_pdf_I_sample"],
@@ -333,15 +335,15 @@ def render(cfg: H5Config) -> None:
             st.code(st.session_state["_pdf_calc_error"])
 
     if st.session_state.get("_pdf_q_sample") is not None and ref_file is None:
-        st.info("ℹ️ Aucune référence sélectionnée : la PDF est calculée sans soustraction de fond.")
+        st.info("ℹ️ No reference selected: the PDF is computed without background subtraction.")
 
     # ========== DISPLAY ==========
     fig_gr_display = st.session_state.get("fig_gr")
     if fig_gr_display is not None:
         if st.session_state.get("_pdf_last_params") != params:
-            st.warning("⚠️ Les paramètres ont changé depuis le dernier calcul : cliquez sur « Calculer la PDF ».")
+            st.warning("⚠️ Parameters have changed since the last calculation: click \"Compute PDF\".")
         st.plotly_chart(fig_gr_display, width="stretch")
-        if st.button("🪟 Ouvrir dans une fenêtre séparée", key="open_window_gr"):
+        if st.button("🪟 Open in a separate window", key="open_window_gr"):
             samplename = st.session_state.get("samplename", "Unknown")
             open_fig_in_browser(
                 fig_gr_display,
@@ -350,7 +352,7 @@ def render(cfg: H5Config) -> None:
             )
 
     if st.session_state.get("res") is not None:
-        st.markdown("### 💾 Export de la PDF")
+        st.markdown("### 💾 Export PDF")
         col_d1, col_d2, col_d3 = st.columns(3)
 
         samplename = st.session_state.get('samplename', 'sample')
@@ -360,7 +362,7 @@ def render(cfg: H5Config) -> None:
         with col_d1:
             dat_content = _build_dat_content(r, G)
             st.download_button(
-                label="⬇️ Télécharger .dat",
+                label="⬇️ Download .dat",
                 data=dat_content,
                 file_name=f"pdf_{_safe(samplename)}.dat",
                 mime="text/plain",
@@ -373,7 +375,7 @@ def render(cfg: H5Config) -> None:
                 rpoly, qmaxinst, qmin, qmax, rmin, rmax, rstep
             )
             st.download_button(
-                label="⬇️ Télécharger .gr",
+                label="⬇️ Download .gr",
                 data=gr_content,
                 file_name=f"pdf_{_safe(samplename)}.gr",
                 mime="text/plain",
@@ -386,7 +388,7 @@ def render(cfg: H5Config) -> None:
                 default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o),
             )
             st.download_button(
-                label="⬇️ Télécharger JSON",
+                label="⬇️ Download JSON",
                 data=json_res,
                 file_name=f"pdf_data_sample_{samplename}.json",
                 mime="application/json",

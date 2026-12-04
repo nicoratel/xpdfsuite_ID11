@@ -11,9 +11,9 @@ from xpdfsuite_ID11.app_utilities import file_picker, folder_browser, list_files
 
 @dataclass
 class H5Config:
-    """Configuration pour le traitement des fichiers H5."""
+    """Configuration for H5 file processing."""
 
-    # Fichiers
+    # Files
     sample_file: str | None
     ref_file: str | None
     poni_file: str | None
@@ -22,13 +22,13 @@ class H5Config:
     flat_file: str | None
     spline_file: str | None
     
-    # Paramètres H5
+    # H5 parameters
     entry_sample: int
     entry_ref: int
-    frame_sample: int | str  # int ou "mean" pour la moyenne
+    frame_sample: int | str  # int or "mean" for the average
     frame_ref: int | str
-    
-    # Paramètres de traitement
+
+    # Processing parameters
     polarization: float
     q_min: float
     q_max: float
@@ -54,7 +54,7 @@ def render() -> H5Config:
     st.markdown("## ⚙️ File Configuration")
     st.markdown("Specify all input files and parameters for H5 processing.")
     
-    # Initialiser les valeurs par défaut dans session_state
+    # Initialize default values in session_state
     defaults = {
         "entry_sample": 0,
         "entry_ref": 0,
@@ -91,9 +91,9 @@ def render() -> H5Config:
     with col1:
         st.markdown("#### Sample & Reference")
         
-        # Les H5 BLISS sont des datasets virtuels vers des fichiers voisins
-        # (ex: scan0001/eiger_0000.h5) : ils doivent être lus depuis leur emplacement
-        # d'origine (pas d'upload), sinon HDF5 renvoie silencieusement des images nulles.
+        # BLISS H5 files are virtual datasets pointing to neighbouring files
+        # (e.g. scan0001/eiger_0000.h5): they must be read from their original
+        # location (no upload), otherwise HDF5 silently returns blank (all-zero) images.
         sample_path = file_picker("Sample H5 file (required)", "h5_sample", h5_files, root)
         ref_path = file_picker("Reference H5 file (optional)", "h5_ref", h5_files, root)
         
