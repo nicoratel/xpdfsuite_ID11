@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "xPDFsuite_ID11"
+type: software
+version: "v1.2.0"
+date-released: "2026-12-04"
+doi: "10.5281/zenodo.24825474"
+repository-code: "https://github.com/nicoratel/xpdfsuite_ID11"
+license: MIT
+authors:
+  - family-names: "Ratel-Ramond"
+    given-names: "Nicolas"
+    affiliation: "CNRS"

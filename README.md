@@ -4,13 +4,19 @@
 
 ## Installation
 
-From the repository root:
+The package is available on [PyPI](https://pypi.org/project/xpdfsuite-id11/):
+
+```bash
+pip install xpdfsuite-id11
+```
+
+To install from source (development mode), from the repository root:
 
 ```bash
 pip install -e .
 ```
 
-The commands below are declared in `pyproject.toml`. After a new command is added, re-run `pip install -e .` so that it becomes available.
+The commands below are declared in `pyproject.toml`. Applications added after the last PyPI release require the source install; after a new command is added, re-run `pip install -e .` so that it becomes available.
 
 ## Applications
 
@@ -127,4 +133,26 @@ Nicolas Ratel-Ramond
 
 ## Citation
 
-DOI: 10.5281/zenodo.24825474
+If you use xPDFsuite_ID11 in your work, please cite it
+(DOI: [10.5281/zenodo.24825474](https://doi.org/10.5281/zenodo.24825474)).
+
+Plain text:
+
+> Ratel-Ramond, N. (2026). xPDFsuite_ID11 (v1.2.0) [Software]. Zenodo. https://doi.org/10.5281/zenodo.24825474
+
+BibTeX:
+
+```bibtex
+@software{ratel_ramond_xpdfsuite_id11_2026,
+  author    = {Ratel-Ramond, Nicolas},
+  title     = {{xPDFsuite\_ID11}},
+  year      = {2026},
+  version   = {v1.2.0},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.24825474},
+  url       = {https://doi.org/10.5281/zenodo.24825474}
+}
+```
+
+The DOI above is specific to release v1.2.0. To cite all versions, use the concept DOI
+[10.5281/zenodo.24825473](https://doi.org/10.5281/zenodo.24825473).
