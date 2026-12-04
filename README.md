@@ -124,3 +124,7 @@ r, G = extract_xpdf(
 
 Nicolas Ratel-Ramond  
 [github.com/nicoratel/xPDFsuite_ID11](https://github.com/nicoratel/xPDFsuite_ID11)
+
+## Citation
+
+DOI: 10.5281/zenodo.24825474
